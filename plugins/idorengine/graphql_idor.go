@@ -47,7 +47,7 @@ func RunGraphQLIDOR(client *http.Client, baseURL string, target models.ScanTarge
 			for _, payload := range payloads {
 				req1, _ := http.NewRequest("POST", targetURL, bytes.NewReader([]byte(payload)))
 				req1.Header.Set("Content-Type", "application/json")
-				req1.Header.Set("Authorization", "Bearer "+user1)
+				models.SetAccount(req1, user1)
 				resp1, err := client.Do(req1)
 				if err != nil {
 					continue
@@ -59,7 +59,7 @@ func RunGraphQLIDOR(client *http.Client, baseURL string, target models.ScanTarge
 				if resp1.StatusCode == 200 && !strings.Contains(string(body1), "errors") {
 					req2, _ := http.NewRequest("POST", targetURL, bytes.NewReader([]byte(payload)))
 					req2.Header.Set("Content-Type", "application/json")
-					req2.Header.Set("Authorization", "Bearer "+user2)
+					models.SetAccount(req2, user2)
 					resp2, err := client.Do(req2)
 					if err != nil {
 						continue

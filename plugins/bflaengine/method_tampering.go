@@ -85,9 +85,13 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 				// 3. The same method on a random sibling path is NOT accepted —
 				//    a server that answers PUT/DELETE on paths that don't exist
 				//    is ignoring the method, not authorizing a write
+				// 4. The route does not answer every method alike — a handler
+				//    that ignores the method returns its read answer to PUT
+				//    and DELETE too, and nothing was written
 				isSuccess := (methodStatus == 200 || methodStatus == 201 || methodStatus == 204) &&
 					!ContainsSoftError(methodBody) &&
-					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything()
+					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything() &&
+					!ignoresMethod(client, fullURL, tokenB, getBody, methodBody)
 
 				if isSuccess {
 					return &models.Vulnerability{
@@ -166,7 +170,8 @@ func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target mod
 				bodyB := models.ReadBody(respB, 16384)
 
 				if (respB.StatusCode == 200 || respB.StatusCode == 204) && !ContainsSoftError(bodyB) &&
-					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything() {
+					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything() &&
+					!ignoresMethod(client, fullURL, tokenB, bodyA, bodyB) {
 					return &models.Vulnerability{
 						Target:   target,
 						Name:     fmt.Sprintf("CRITICAL BOLA — Cross-Tenant %s via Token B", method),
@@ -194,6 +199,37 @@ func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target mod
 	}
 
 	return nil
+}
+
+// ignoresMethod reports whether the write method got the route's read answer:
+// the body is the GET body unchanged, and a method no API routes — PROPFIND,
+// sent as the same account — gets that same body too. A handler that never
+// looks at the method (a bare Go HandleFunc, Express app.all, a PHP script)
+// does that, and nothing was written. REST routers answer PROPFIND with
+// 404/405 and WebDAV servers with 207, and a write that changed the object
+// changes its answer, so a real write is still reported. Bodies are compared
+// exactly: a size tolerance would hide a small but real update.
+func ignoresMethod(client *http.Client, fullURL, token, getBody, body string) bool {
+	if body != getBody {
+		return false
+	}
+	req, err := http.NewRequest("PROPFIND", fullURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		models.SetAccount(req, token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	ctrl := models.ReadBody(resp, 16384)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return false
+	}
+	return ctrl == body
 }
 
 // siblingBody is the request body the method-tampering probes send, reused

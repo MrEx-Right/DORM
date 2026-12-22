@@ -23,13 +23,14 @@ func (p *IDORPlugin) Run(rc *models.RunContext, target models.ScanTarget) *model
 	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
-	// Need dual credentials for IDOR testing
-	user1 := models.GetSharedString("user1_token")
-	user2 := models.GetSharedString("user2_token")
-
-	// If we don't have auth tokens, we can still do unauthenticated IDOR checks
-	// but the core Auth Matrix requires them.
+	// The cross-user checks need both test accounts (Auth Options and the
+	// second account). Without them only the unauthenticated BOLA check runs.
+	user1, user2 := rc.Account(0), rc.Account(1)
 	hasAuth := user1 != "" && user2 != ""
+	accountClient := client
+	if hasAuth {
+		accountClient = rc.AccountClient(true) // the scan client would put account 1's header on every request
+	}
 
 	endpoints := []string{
 		"/api/user/", "/api/profile/", "/api/account/", "/api/orders/",
@@ -51,7 +52,7 @@ func (p *IDORPlugin) Run(rc *models.RunContext, target models.ScanTarget) *model
 	// PHASE 2 — Dual-Profile Auth Matrix (Core IDOR check)
 	// ══════════════════════════════════════════════════════════════════════
 	if hasAuth {
-		matrixResult := RunAuthMatrix(client, baseURL, target, user1, user2, endpoints, testIDs)
+		matrixResult := RunAuthMatrix(accountClient, baseURL, target, user1, user2, endpoints, testIDs)
 		if matrixResult != nil {
 			return matrixResult
 		}
@@ -66,7 +67,7 @@ func (p *IDORPlugin) Run(rc *models.RunContext, target models.ScanTarget) *model
 	// ══════════════════════════════════════════════════════════════════════
 	// PHASE 3 — Spider Endpoint Integration
 	// ══════════════════════════════════════════════════════════════════════
-	spiderResult := RunSpiderIDOR(client, target, user1, user2)
+	spiderResult := RunSpiderIDOR(accountClient, target, user1, user2)
 	if spiderResult != nil {
 		return spiderResult
 	}
@@ -74,17 +75,9 @@ func (p *IDORPlugin) Run(rc *models.RunContext, target models.ScanTarget) *model
 	// ══════════════════════════════════════════════════════════════════════
 	// PHASE 4 — GraphQL IDOR Detection
 	// ══════════════════════════════════════════════════════════════════════
-	graphqlResult := RunGraphQLIDOR(client, baseURL, target, user1, user2, testIDs)
+	graphqlResult := RunGraphQLIDOR(accountClient, baseURL, target, user1, user2, testIDs)
 	if graphqlResult != nil {
 		return graphqlResult
-	}
-
-	// ══════════════════════════════════════════════════════════════════════
-	// PHASE 5 — Batch/Bulk Endpoint IDOR
-	// ══════════════════════════════════════════════════════════════════════
-	batchResult := runBatchIDOR(client, baseURL, target, user1)
-	if batchResult != nil {
-		return batchResult
 	}
 
 	return nil
@@ -119,11 +112,5 @@ func runUnauthenticatedBOLA(client *http.Client, baseURL string, target models.S
 			}
 		}
 	}
-	return nil
-}
-
-// runBatchIDOR tests array-based IDOR (/api/users?ids=1,2,3).
-func runBatchIDOR(client *http.Client, baseURL string, target models.ScanTarget, token string) *models.Vulnerability {
-	// Implementation placeholder
 	return nil
 }

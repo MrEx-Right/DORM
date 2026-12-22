@@ -28,15 +28,20 @@ func (p *BFLABOLAPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 	client := rc.NoRedirectClient()
 	baseURL := models.GetURL(target, "")
 
-	// Shared with the IDOR engine — a future auth-setup step that seeds
-	// these keys benefits both engines at once.
-	tokenA := models.GetSharedString("user1_token")
-	tokenB := models.GetSharedString("user2_token")
+	// With a second account the checks send each account themselves, on a
+	// client that adds no auth of its own; without one they run as before,
+	// as the scan's own (Auth Options) identity.
+	tokenA, tokenB := "", ""
+	if b := rc.Account(1); b != "" {
+		tokenA, tokenB = rc.Account(0), b
+		client = rc.AccountClient(false)
+	}
 
 	// ==================================================================
 	// PHASE 1: ADMIN ENDPOINT DISCOVERY
 	// Combine spider-discovered endpoints with known admin path patterns
 	// ==================================================================
+	// Discovery only feeds phase 2: one settings toggle covers both.
 	adminEndpoints := DiscoverAdminEndpoints(client, baseURL, target)
 
 	// ==================================================================

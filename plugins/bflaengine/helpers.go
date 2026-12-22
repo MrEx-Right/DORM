@@ -1,14 +1,14 @@
 package bflaengine
 
 import (
+	"DORM/models"
 	"io"
 	"net/http"
 	"strings"
 )
 
-// NewBFLARequest creates an HTTP request with an Authorization header
-// normalized to either a passthrough scheme (Bearer/Basic already present
-// in token) or a Bearer-wrapped token.
+// NewBFLARequest creates an HTTP request carrying test account token (a
+// header line or a bare token, see models.SetAccount).
 func NewBFLARequest(method, url, token string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequest(method, url, body)
 	if err != nil {
@@ -16,13 +16,7 @@ func NewBFLARequest(method, url, token string, body io.Reader) (*http.Request, e
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		if strings.HasPrefix(strings.ToLower(token), "bearer ") || strings.HasPrefix(token, "Basic ") {
-			req.Header.Set("Authorization", token)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-	}
+	models.SetAccount(req, token)
 	return req, nil
 }
 

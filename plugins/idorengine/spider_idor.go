@@ -40,7 +40,7 @@ func RunSpiderIDOR(client *http.Client, target models.ScanTarget, user1, user2 s
 
 			if hasIDParam {
 				req1, _ := http.NewRequest("GET", ep.URL, nil)
-				req1.Header.Set("Authorization", "Bearer "+user1)
+				models.SetAccount(req1, user1)
 				resp1, err := client.Do(req1)
 				if err != nil {
 					continue
@@ -51,7 +51,7 @@ func RunSpiderIDOR(client *http.Client, target models.ScanTarget, user1, user2 s
 
 				if resp1.StatusCode == 200 {
 					req2, _ := http.NewRequest("GET", ep.URL, nil)
-					req2.Header.Set("Authorization", "Bearer "+user2)
+					models.SetAccount(req2, user2)
 					resp2, err := client.Do(req2)
 					if err != nil {
 						continue

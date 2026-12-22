@@ -21,7 +21,7 @@ func RunAuthMatrix(client *http.Client, baseURL string, target models.ScanTarget
 
 			// 1. Request as User 1 (Baseline)
 			req1, _ := http.NewRequest("GET", targetURL, nil)
-			req1.Header.Set("Authorization", "Bearer "+user1Token)
+			models.SetAccount(req1, user1Token)
 			resp1, err := client.Do(req1)
 			if err != nil {
 				continue
@@ -38,7 +38,7 @@ func RunAuthMatrix(client *http.Client, baseURL string, target models.ScanTarget
 
 			// 2. Request as User 2 (Attack)
 			req2, _ := http.NewRequest("GET", targetURL, nil)
-			req2.Header.Set("Authorization", "Bearer "+user2Token)
+			models.SetAccount(req2, user2Token)
 			resp2, err := client.Do(req2)
 			if err != nil {
 				continue
