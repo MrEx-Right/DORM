@@ -45,14 +45,7 @@ func isWebPort(port int) bool {
 }
 
 func getURL(target models.ScanTarget, path string) string {
-	proto := "http"
-	if target.Port == 443 || target.Port == 8443 {
-		proto = "https"
-	}
-	if !strings.HasPrefix(path, "/") && path != "" {
-		path = "/" + path
-	}
-	return fmt.Sprintf("%s://%s:%d%s", proto, target.IP, target.Port, path)
+	return models.GetURL(target, path)
 }
 
 // loadWordlistFile reads lines from wordlists/<filename>, filtering empty lines & comment lines starting with #

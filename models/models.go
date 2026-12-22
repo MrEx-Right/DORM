@@ -5,10 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -167,6 +168,13 @@ func IsWebPort(port int) bool {
 }
 
 // GetURL constructs a full URL from a ScanTarget and optional path.
+//
+// The scheme's default port (80 for http, 443 for https) is left out, as a
+// browser does: Go copies the URL's host into the Host header, and a site
+// whose rules echo the Host header (IIS "https://{HTTP_HOST}/{R:1}", nginx
+// "$http_host") answered every request to http://site:80 with a redirect
+// to https://site:80 — TLS to a plain-HTTP port — so a scan of port 80
+// spent its time on dial timeouts and TLS errors.
 func GetURL(target ScanTarget, path string) string {
 	proto := "http"
 	if target.Port == 443 || target.Port == 8443 {
@@ -175,7 +183,14 @@ func GetURL(target ScanTarget, path string) string {
 	if !strings.HasPrefix(path, "/") && path != "" {
 		path = "/" + path
 	}
-	return fmt.Sprintf("%s://%s:%d%s", proto, target.IP, target.Port, path)
+	host := net.JoinHostPort(target.IP, strconv.Itoa(target.Port))
+	if (proto == "http" && target.Port == 80) || (proto == "https" && target.Port == 443) {
+		host = target.IP
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]" // IPv6 literal
+		}
+	}
+	return proto + "://" + host + path
 }
 
 // ReadBody reads the response body up to maxBytes and closes it.
