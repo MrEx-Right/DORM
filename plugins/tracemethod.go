@@ -12,13 +12,13 @@ type TraceMethodPlugin struct{}
 
 func (p *TraceMethodPlugin) Name() string { return "HTTP TRACE Method" }
 
-func (p *TraceMethodPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TraceMethodPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	req, _ := http.NewRequest("TRACE", getURL(target, ""), nil)
 	req.Header.Set("X-Dorm-Trace-Canary", "dorm_trace_check")
-	resp, err := models.GetClient().Do(req)
+	resp, err := rc.Client().Do(req)
 	if err != nil {
 		return nil
 	}

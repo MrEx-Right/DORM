@@ -12,12 +12,12 @@ type ColdFusionPlugin struct{}
 
 func (p *ColdFusionPlugin) Name() string { return "ColdFusion Exposure" }
 
-func (p *ColdFusionPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ColdFusionPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	endpoints := []string{
 		"/CFIDE/debug/cf_debug.cfm",

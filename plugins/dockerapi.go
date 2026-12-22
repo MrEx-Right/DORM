@@ -11,12 +11,12 @@ type DockerAPIPlugin struct{}
 
 func (p *DockerAPIPlugin) Name() string { return "Docker API Exposure" }
 
-func (p *DockerAPIPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DockerAPIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 
 	if target.Port != 2375 {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/version"))
+	resp, err := rc.Client().Get(getURL(target, "/version"))
 	if err != nil {
 		return nil
 	}

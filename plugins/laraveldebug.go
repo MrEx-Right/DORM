@@ -13,12 +13,12 @@ type LaravelDebugPlugin struct{}
 
 func (p *LaravelDebugPlugin) Name() string { return "Laravel Debug Mode / Ignition (Verified)" }
 
-func (p *LaravelDebugPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *LaravelDebugPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	ignitionURL := getURL(target, "/_ignition/health-check")
 	respIgnition, err := client.Get(ignitionURL)

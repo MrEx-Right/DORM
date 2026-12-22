@@ -10,11 +10,11 @@ type LaravelEnvPlugin struct{}
 
 func (p *LaravelEnvPlugin) Name() string { return "Laravel .env Disclosure" }
 
-func (p *LaravelEnvPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *LaravelEnvPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/.env"))
+	resp, err := rc.Client().Get(getURL(target, "/.env"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

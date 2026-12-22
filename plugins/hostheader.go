@@ -20,7 +20,7 @@ type HostHeaderPlugin struct{}
 
 func (p *HostHeaderPlugin) Name() string { return "Host Header Injection" }
 
-func (p *HostHeaderPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *HostHeaderPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -31,7 +31,7 @@ func (p *HostHeaderPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 		return nil
 	}
 	req.Host = canary
-	resp, err := models.NoRedirectClient().Do(req)
+	resp, err := rc.NoRedirectClient().Do(req)
 	if err != nil {
 		return nil
 	}

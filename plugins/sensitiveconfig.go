@@ -20,13 +20,13 @@ var sensitiveConfigSignature = map[string]string{
 	"/.git/config":       "[core]",
 }
 
-func (p *SensitiveConfigPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SensitiveConfigPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	files := []string{"/.vscode/sftp.json", "/.idea/workspace.xml", "/.git/config"}
 	for _, f := range files {
-		resp, err := models.GetClient().Get(getURL(target, f))
+		resp, err := rc.Client().Get(getURL(target, f))
 		if err != nil {
 			continue
 		}

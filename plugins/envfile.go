@@ -11,11 +11,11 @@ type EnvFilePlugin struct{}
 
 func (p *EnvFilePlugin) Name() string { return "ENV File Disclosure" }
 
-func (p *EnvFilePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *EnvFilePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/.env"))
+	resp, err := rc.Client().Get(getURL(target, "/.env"))
 	if err != nil {
 		return nil
 	}

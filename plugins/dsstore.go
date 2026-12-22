@@ -11,11 +11,11 @@ type DSStorePlugin struct{}
 
 func (p *DSStorePlugin) Name() string { return "DS_Store Disclosure" }
 
-func (p *DSStorePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DSStorePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/.DS_Store"))
+	resp, err := rc.Client().Get(getURL(target, "/.DS_Store"))
 	if err != nil {
 		return nil
 	}

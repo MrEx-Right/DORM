@@ -10,12 +10,12 @@ type ClickjackingPlugin struct{}
 
 func (p *ClickjackingPlugin) Name() string { return "Clickjacking Check" }
 
-func (p *ClickjackingPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ClickjackingPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	resp, ok := fetchRenderedPage(target)
+	resp, ok := fetchRenderedPage(rc, target)
 	if !ok {
 		return nil
 	}

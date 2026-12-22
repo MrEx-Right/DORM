@@ -7,12 +7,12 @@ type NginxTraversalPlugin struct{}
 
 func (p *NginxTraversalPlugin) Name() string { return "Nginx Alias Traversal" }
 
-func (p *NginxTraversalPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *NginxTraversalPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	resp, err := models.GetClient().Get(getURL(target, "/static../"))
+	resp, err := rc.Client().Get(getURL(target, "/static../"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 

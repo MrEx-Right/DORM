@@ -23,8 +23,8 @@ type Any = interface{}
 // or a non-HTML body. It is also false when a plain-HTTP target redirects to
 // HTTPS: that page belongs to the HTTPS target, which reports it itself, so
 // the HTTP port would only add a duplicate.
-func fetchRenderedPage(target models.ScanTarget) (resp *http.Response, ok bool) {
-	resp, err := models.GetClient().Get(getURL(target, ""))
+func fetchRenderedPage(rc *models.RunContext, target models.ScanTarget) (resp *http.Response, ok bool) {
+	resp, err := rc.Client().Get(getURL(target, ""))
 	if err != nil {
 		return nil, false
 	}

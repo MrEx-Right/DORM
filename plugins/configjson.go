@@ -10,14 +10,14 @@ type ConfigJsonPlugin struct{}
 
 func (p *ConfigJsonPlugin) Name() string { return "Config.json Disclosure" }
 
-func (p *ConfigJsonPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ConfigJsonPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
 	files := []string{"/config.json", "/app_config.json", "/settings.js"}
 	for _, f := range files {
-		resp, err := models.GetClient().Get(getURL(target, f))
+		resp, err := rc.Client().Get(getURL(target, f))
 		if err != nil {
 			continue
 		}

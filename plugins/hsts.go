@@ -7,11 +7,11 @@ type HSTSPlugin struct{}
 
 func (p *HSTSPlugin) Name() string { return "HSTS (HTTPS Enforcement)" }
 
-func (p *HSTSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *HSTSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 443 {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, ""))
+	resp, err := rc.Client().Get(getURL(target, ""))
 	if err != nil {
 		return nil
 	}

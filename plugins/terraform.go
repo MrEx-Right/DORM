@@ -11,13 +11,13 @@ type TerraformPlugin struct{}
 
 func (p *TerraformPlugin) Name() string { return "Terraform State Exposure" }
 
-func (p *TerraformPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TerraformPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	paths := []string{"/.terraform/terraform.tfstate", "/terraform.tfstate", "/.terraform.lock.hcl"}
 	for _, path := range paths {
-		resp, err := models.GetClient().Get(getURL(target, path))
+		resp, err := rc.Client().Get(getURL(target, path))
 		if err != nil {
 			continue
 		}

@@ -12,12 +12,12 @@ type SpringBootPlugin struct{}
 
 func (p *SpringBootPlugin) Name() string { return "Spring Boot Actuator (Verified)" }
 
-func (p *SpringBootPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SpringBootPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	endpoints := []string{
 		"/actuator/env",

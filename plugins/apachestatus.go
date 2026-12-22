@@ -11,11 +11,11 @@ type ApacheStatusPlugin struct{}
 
 func (p *ApacheStatusPlugin) Name() string { return "Apache Server Status" }
 
-func (p *ApacheStatusPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ApacheStatusPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/server-status"))
+	resp, err := rc.Client().Get(getURL(target, "/server-status"))
 	if err != nil {
 		return nil
 	}

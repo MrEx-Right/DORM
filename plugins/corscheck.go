@@ -11,14 +11,14 @@ type CORSCheckPlugin struct{}
 
 func (p *CORSCheckPlugin) Name() string { return "CORS Misconfiguration Scanner" }
 
-func (p *CORSCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CORSCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
 	baseURL := getURL(target, "")
-	client := models.GetClient()
+	client := rc.Client()
 
 	var vulns []string
 	highestSeverity := "LOW"

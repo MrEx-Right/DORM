@@ -19,11 +19,11 @@ var securityHeaders = []struct{ name, desc string }{
 	{"Referrer-Policy", "Referrer information might leak."},
 }
 
-func (p *HTTPHeaderPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *HTTPHeaderPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, ok := fetchRenderedPage(target)
+	resp, ok := fetchRenderedPage(rc, target)
 	if !ok {
 		return nil
 	}

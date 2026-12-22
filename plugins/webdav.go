@@ -15,7 +15,7 @@ func (p *WebDAVPlugin) Name() string { return "WebDAV Methods" }
 // "Allow" header, which many servers fill with methods they then refuse
 // (IIS lists PUT/DELETE/TRACE by default). A PUT that actually writes is
 // confirmed separately by the Dangerous HTTP Methods plugin.
-func (p *WebDAVPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WebDAVPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -26,7 +26,7 @@ func (p *WebDAVPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	}
 	req.Header.Set("Depth", "0")
 	req.Header.Set("Content-Type", "application/xml")
-	resp, err := models.NoRedirectClient().Do(req)
+	resp, err := rc.NoRedirectClient().Do(req)
 	if err != nil {
 		return nil
 	}

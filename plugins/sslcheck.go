@@ -4,7 +4,6 @@ import (
 	"DORM/models"
 	"crypto/tls"
 	"fmt"
-	"net"
 	"time"
 )
 
@@ -13,11 +12,11 @@ type SSLCheckPlugin struct{}
 
 func (p *SSLCheckPlugin) Name() string { return "SSL Certificate Check" }
 
-func (p *SSLCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SSLCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 443 {
 		return nil
 	}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), &tls.Config{InsecureSkipVerify: true})
+	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 4*time.Second, &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
 		return nil
 	}

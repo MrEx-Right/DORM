@@ -11,11 +11,11 @@ type GitConfigPlugin struct{}
 
 func (p *GitConfigPlugin) Name() string { return "Git Configuration" }
 
-func (p *GitConfigPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *GitConfigPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/.git/config"))
+	resp, err := rc.Client().Get(getURL(target, "/.git/config"))
 	if err != nil {
 		return nil
 	}

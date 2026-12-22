@@ -10,12 +10,12 @@ type GraphQLPlugin struct{}
 
 func (p *GraphQLPlugin) Name() string { return "GraphQL Schema Disclosure" }
 
-func (p *GraphQLPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *GraphQLPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	payload := `{"query": "{__schema{types{name}}}"}`
-	resp, err := models.GetClient().Post(getURL(target, "/graphql"), "application/json", strings.NewReader(payload))
+	resp, err := rc.Client().Post(getURL(target, "/graphql"), "application/json", strings.NewReader(payload))
 	if err != nil {
 		return nil
 	}

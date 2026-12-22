@@ -11,12 +11,12 @@ type BackupFilePlugin struct{}
 
 func (p *BackupFilePlugin) Name() string { return "Sensitive Backup File Discovery (Verified)" }
 
-func (p *BackupFilePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *BackupFilePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	commonBackups := []string{
 		"/index.php.bak",

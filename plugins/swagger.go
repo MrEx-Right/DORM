@@ -11,13 +11,13 @@ type SwaggerPlugin struct{}
 
 func (p *SwaggerPlugin) Name() string { return "Swagger UI Detection" }
 
-func (p *SwaggerPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SwaggerPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	paths := []string{"/swagger-ui.html", "/api/docs", "/v2/api-docs", "/docs"}
 	for _, path := range paths {
-		resp, err := models.GetClient().Get(getURL(target, path))
+		resp, err := rc.Client().Get(getURL(target, path))
 		if err != nil {
 			continue
 		}
