@@ -620,6 +620,7 @@ WaitLoop:
 	engine.Ctx = ctx        // PASS CONTEXT TO ENGINE
 	engine.Route = scanRoute
 	engine.Policy = root
+	engine.Accounts = [2]string{authHeader, strings.TrimSpace(r.URL.Query().Get("auth2"))}
 	engine.Settings = DB.GetScanSettings()
 
 	// Every plugin in catalog order (catalog.go). Passive CVE is opt-in.

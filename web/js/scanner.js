@@ -34,6 +34,7 @@ function startScan() {
     }
 
     const authHeader = document.getElementById('authInput').value;
+    const auth2 = (document.getElementById('auth2Input') || {}).value || '';
 
     // --- WAF SETTINGS ---
     const wafDelay = document.getElementById('wafDelayInput') ? document.getElementById('wafDelayInput').value : "0";
@@ -91,7 +92,7 @@ function startScan() {
     const cveRadar = false; // Toggle was removed from UI
 
     // Assign to global variable (Notice: query param is now "targets")
-    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&proxyEnabled=${proxyEnabled}&proxyUrl=${encodeURIComponent(proxyUrl)}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}`);
+    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&proxyEnabled=${proxyEnabled}&proxyUrl=${encodeURIComponent(proxyUrl)}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}${auth2.trim() ? '&auth2=' + encodeURIComponent(auth2.trim()) : ''}`);
 
     scanEventSource.onmessage = (e) => {
         let data;
