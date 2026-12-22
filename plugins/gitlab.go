@@ -10,11 +10,11 @@ type GitLabPlugin struct{}
 
 func (p *GitLabPlugin) Name() string { return "GitLab User Enum" }
 
-func (p *GitLabPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *GitLabPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/api/v4/users?per_page=1"))
+	resp, err := rc.Client().Get(getURL(target, "/api/v4/users?per_page=1"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

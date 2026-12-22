@@ -11,12 +11,12 @@ type AdminBypassPlugin struct{}
 
 func (p *AdminBypassPlugin) Name() string { return "Admin Panel Bypass (IP Spoof - Verified)" }
 
-func (p *AdminBypassPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *AdminBypassPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	targetPath := "/admin"
 	fullURL := getURL(target, targetPath)
 

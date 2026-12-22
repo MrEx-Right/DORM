@@ -11,7 +11,7 @@ type WPUserEnumPlugin struct{}
 
 func (p *WPUserEnumPlugin) Name() string { return "WordPress User Disclosure (Pro)" }
 
-func (p *WPUserEnumPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WPUserEnumPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -19,7 +19,7 @@ func (p *WPUserEnumPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	endpoints := []string{"/wp-json/wp/v2/users", "/?author=1"}
 
 	for _, ep := range endpoints {
-		resp, err := models.GetClient().Get(getURL(target, ep))
+		resp, err := rc.Client().Get(getURL(target, ep))
 		if err != nil {
 			continue
 		}

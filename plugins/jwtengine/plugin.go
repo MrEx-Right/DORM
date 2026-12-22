@@ -25,12 +25,12 @@ func TestToken(client *http.Client, target models.ScanTarget, tok, endpoint stri
 	return r.StatusCode == 200
 }
 
-func (p *JWTWeaknessPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *JWTWeaknessPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	// Collect URLs to probe (root + Spider-discovered)
@@ -103,7 +103,7 @@ func (p *JWTWeaknessPlugin) Run(target models.ScanTarget) *models.Vulnerability 
 	// ══════════════════════════════════════════════════════════════════
 	// ATTACK 3 — Algorithm Confusion: RS256 → HS256 (using public key)
 	// ══════════════════════════════════════════════════════════════════
-	if vuln := RunAlgConfusionAttack(target, baseURL, origHeaderB64, origPayloadB64, testToken); vuln != nil {
+	if vuln := RunAlgConfusionAttack(rc.AnonTransport(), target, baseURL, origHeaderB64, origPayloadB64, testToken); vuln != nil {
 		return vuln
 	}
 

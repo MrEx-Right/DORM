@@ -21,7 +21,7 @@ var adminPanelSignatures = []string{
 	"admin panel", "control panel", "dashboard", "administration",
 }
 
-func (p *AdminPanelPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *AdminPanelPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}

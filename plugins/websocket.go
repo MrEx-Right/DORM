@@ -10,7 +10,7 @@ type WebSocketPlugin struct{}
 
 func (p *WebSocketPlugin) Name() string { return "WebSocket Hijacking" }
 
-func (p *WebSocketPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WebSocketPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -22,7 +22,7 @@ func (p *WebSocketPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 
-	resp, err := models.GetClient().Do(req)
+	resp, err := rc.Client().Do(req)
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode == 101 {

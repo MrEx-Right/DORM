@@ -18,14 +18,14 @@ func (p *BFLABOLAPlugin) Name() string {
 	return "BFLA/BOLA — Broken Function & Object Level Authorization"
 }
 
-func (p *BFLABOLAPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *BFLABOLAPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
 	// No redirect following: a redirect means "not this endpoint". Followed,
 	// /api/admin → 301 → the home page answered 200, and PUT/DELETE became GET.
-	client := models.NoRedirectClient()
+	client := rc.NoRedirectClient()
 	baseURL := models.GetURL(target, "")
 
 	// Shared with the IDOR engine — a future auth-setup step that seeds

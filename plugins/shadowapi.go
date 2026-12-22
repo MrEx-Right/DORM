@@ -12,14 +12,14 @@ type ShadowAPIPlugin struct{}
 
 func (p *ShadowAPIPlugin) Name() string { return "Shadow API Discovery" }
 
-func (p *ShadowAPIPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ShadowAPIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
 	prefixes := []string{"/api/v2", "/api/mobile", "/api/internal", "/api/private", "/v1/admin"}
 	for _, prefix := range prefixes {
-		resp, err := models.GetClient().Get(getURL(target, prefix))
+		resp, err := rc.Client().Get(getURL(target, prefix))
 		if err != nil {
 			continue
 		}

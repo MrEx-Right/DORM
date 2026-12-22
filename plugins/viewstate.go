@@ -11,11 +11,11 @@ type ViewStatePlugin struct{}
 
 func (p *ViewStatePlugin) Name() string { return "ASP.NET ViewState Encryption" }
 
-func (p *ViewStatePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ViewStatePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/"))
+	resp, err := rc.Client().Get(getURL(target, "/"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		bodyBytes, _ := io.ReadAll(resp.Body)

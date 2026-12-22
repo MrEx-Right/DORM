@@ -4,6 +4,7 @@ import (
 	"DORM/models"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"strings"
 )
 
@@ -12,7 +13,7 @@ import (
 // forges an HS256 token using that public key as the HMAC secret. Decodes
 // its own local copy of the original header, independent of RunAlgNoneAttack's
 // mutations, so the two attacks can't interfere with each other.
-func RunAlgConfusionAttack(target models.ScanTarget, baseURL, origHeaderB64, origPayloadB64 string, testToken func(tok, endpoint string) bool) *models.Vulnerability {
+func RunAlgConfusionAttack(rt http.RoundTripper, target models.ScanTarget, baseURL, origHeaderB64, origPayloadB64 string, testToken func(tok, endpoint string) bool) *models.Vulnerability {
 	headerBytes, err := base64.RawURLEncoding.DecodeString(origHeaderB64)
 	if err != nil {
 		return nil
@@ -27,7 +28,7 @@ func RunAlgConfusionAttack(target models.ScanTarget, baseURL, origHeaderB64, ori
 		return nil
 	}
 
-	rsaPub := FetchRSAPublicKey(baseURL)
+	rsaPub := FetchRSAPublicKey(rt, baseURL)
 	if rsaPub == nil {
 		return nil
 	}

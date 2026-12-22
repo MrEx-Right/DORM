@@ -28,11 +28,9 @@ var JWKSEndpoints = []string{
 
 // FetchRSAPublicKey fetches JWKS and extracts the RSA public key (falling
 // back to an x5c PEM certificate) used to forge an algorithm-confusion token.
-func FetchRSAPublicKey(baseURL string) *rsa.PublicKey {
-	httpClient := &http.Client{
-		Timeout:   6 * time.Second,
-		Transport: models.GetScanTransport(),
-	}
+// rt is the run's anonymous scan route.
+func FetchRSAPublicKey(rt http.RoundTripper, baseURL string) *rsa.PublicKey {
+	httpClient := models.NewScanClient(rt, 6*time.Second, true)
 
 	for _, ep := range JWKSEndpoints {
 		resp, err := httpClient.Get(baseURL + ep)

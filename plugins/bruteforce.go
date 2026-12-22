@@ -183,23 +183,23 @@ func getCredsList() []struct{ User, Pass string } {
 	return creds
 }
 
-func (p *BruteForcePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *BruteForcePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	switch target.Port {
 	case 22:
-		return bruteSSH(target)
+		return bruteSSH(rc, target)
 	case 21:
-		return bruteFTP(target)
+		return bruteFTP(rc, target)
 	case 23:
-		return bruteTelnet(target)
+		return bruteTelnet(rc, target)
 	case 80, 443, 8080, 8443:
-		return bruteHTTPBasic(target)
+		return bruteHTTPBasic(rc, target)
 	}
 	return nil
 }
 
 // ── SSH Brute Force ───────────────────────────────────────────────────────────
 
-func bruteSSH(target models.ScanTarget) *models.Vulnerability {
+func bruteSSH(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	type result struct {
 		cred string
 	}
@@ -231,6 +231,9 @@ func bruteSSH(target models.ScanTarget) *models.Vulnerability {
 				Auth: []ssh.AuthMethod{ssh.Password(pass)},
 				HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 				Timeout:         2 * time.Second,
+			}
+			if !rc.Sleep() {
+				return
 			}
 			client, err := ssh.Dial("tcp", net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port)), cfg)
 			if err == nil {
@@ -264,8 +267,11 @@ func bruteSSH(target models.ScanTarget) *models.Vulnerability {
 
 // ── FTP Brute Force ───────────────────────────────────────────────────────────
 
-func bruteFTP(target models.ScanTarget) *models.Vulnerability {
+func bruteFTP(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	for _, c := range getCredsList() {
+		if !rc.Sleep() {
+			return nil
+		}
 		conn, err := ftp.Dial(
 			net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port)),
 			ftp.DialWithTimeout(2*time.Second),
@@ -294,11 +300,11 @@ func bruteFTP(target models.ScanTarget) *models.Vulnerability {
 
 // ── Telnet Banner + Brute Force ───────────────────────────────────────────────
 
-func bruteTelnet(target models.ScanTarget) *models.Vulnerability {
+func bruteTelnet(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	addr := net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port))
 
 	// Read the banner first — is the service Telnet?
-	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	conn, err := rc.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
 		return nil
 	}
@@ -331,8 +337,8 @@ func bruteTelnet(target models.ScanTarget) *models.Vulnerability {
 
 // ── HTTP Basic Auth Brute Force ───────────────────────────────────────────────
 
-func bruteHTTPBasic(target models.ScanTarget) *models.Vulnerability {
-	client := models.GetClient()
+func bruteHTTPBasic(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// First find endpoints returning 401

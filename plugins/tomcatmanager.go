@@ -196,12 +196,12 @@ func verifyRCE(client *http.Client, baseURL, contextPath, user, pass string) (bo
 }
 
 // ── Main plugin ───────────────────────────────────────────────────────────
-func (p *TomcatManagerPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TomcatManagerPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// Context path for our shell deployment

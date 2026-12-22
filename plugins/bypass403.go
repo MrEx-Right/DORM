@@ -11,7 +11,7 @@ type Bypass403Plugin struct{}
 
 func (p *Bypass403Plugin) Name() string { return "403/401 Authorization Bypass" }
 
-func (p *Bypass403Plugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *Bypass403Plugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -45,7 +45,7 @@ func (p *Bypass403Plugin) Run(target models.ScanTarget) *models.Vulnerability {
 		}
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	for _, path := range finalTargets {
 		// 1. Baseline Request

@@ -15,12 +15,12 @@ type IDORPlugin struct{}
 
 func (p *IDORPlugin) Name() string { return "IDOR (Next-Gen — Auth Matrix & GraphQL)" }
 
-func (p *IDORPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *IDORPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	// Need dual credentials for IDOR testing

@@ -7,11 +7,11 @@ type CookieSecPlugin struct{}
 
 func (p *CookieSecPlugin) Name() string { return "Cookie Security" }
 
-func (p *CookieSecPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CookieSecPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, ""))
+	resp, err := rc.Client().Get(getURL(target, ""))
 	if err != nil {
 		return nil
 	}

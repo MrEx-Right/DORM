@@ -10,11 +10,11 @@ type JenkinsPlugin struct{}
 
 func (p *JenkinsPlugin) Name() string { return "Jenkins Script Console" }
 
-func (p *JenkinsPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *JenkinsPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/script"))
+	resp, err := rc.Client().Get(getURL(target, "/script"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

@@ -11,12 +11,12 @@ type TakeoverPlugin struct{}
 
 func (p *TakeoverPlugin) Name() string { return "Subdomain Takeover Risk" }
 
-func (p *TakeoverPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TakeoverPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	resp, err := models.GetClient().Get(getURL(target, "/"))
+	resp, err := rc.Client().Get(getURL(target, "/"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		bodyBytes, _ := io.ReadAll(resp.Body)
