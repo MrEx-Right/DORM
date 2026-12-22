@@ -19,7 +19,7 @@ func (p *SSTIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *model
 	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
-	if vuln := RunStaticFuzz(client, baseURL, target); vuln != nil {
+	if vuln := RunStaticFuzz(rc, client, baseURL, target); vuln != nil {
 		return vuln
 	}
 

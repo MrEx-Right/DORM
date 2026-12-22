@@ -50,85 +50,80 @@ func (p *LFIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	}
 	payloads = finalPayloads
 
-	for _, ep := range endpoints {
-		for _, param := range params {
-			for _, payload := range payloads {
-
-				targetURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, payload)
-
-				resp, err := client.Get(targetURL)
-				if err == nil {
-					buf := make([]byte, 5120)
-					n, _ := resp.Body.Read(buf)
-					content := string(buf[:n])
-					_ = resp.Body.Close()
-
-					if strings.Contains(content, "root:x:0:0") ||
-						strings.Contains(content, "[fonts]") ||
-						strings.Contains(content, "PD9waH") {
-
-						return &models.Vulnerability{
-							Target:      target,
-							Name:        "Local File Inclusion (LFI)",
-							Severity:    "CRITICAL",
-							CVSS:        8.5,
-							Description: fmt.Sprintf("Critical system file read successfully.\nURL: %s\nPayload: %s", targetURL, payload),
-							Solution:    "Restrict file paths using a whitelist or disable dynamic file inclusion.",
-							Reference:   "OWASP LFI",
-						}
-					}
-				}
-			}
-		}
+	// Every request is one job; rc.First runs them on the run's workers
+	// (one at a time with a WAF Bypass delay) and keeps the first finding
+	// in this order. The spider's pages come first: they are real and take
+	// these parameters. Then the guessed paths the target really serves,
+	// the short curated payloads on every path and parameter before the
+	// long wordlist: a slow target may not finish the grid, and in the old
+	// order (path, parameter, then all ~930 payloads) the time limit ran
+	// out on the first path's first parameters.
+	type lfiJob struct {
+		url, param, payload string
+		spider              bool
 	}
-
-	// === SPIDER ENDPOINT INTEGRATION ===
-	key := "endpoints_" + target.IP
-	existing, ok := models.SharedData.Load(key)
-	if ok {
-		spiderEndpoints := existing.([]models.Endpoint)
-		for _, ep := range spiderEndpoints {
-			if ep.Method == "GET" && len(ep.Params) > 0 {
+	var jobs []lfiJob
+	if existing, ok := models.SharedData.Load("endpoints_" + target.IP); ok {
+		for _, payload := range payloads {
+			for _, ep := range existing.([]models.Endpoint) {
+				if ep.Method != "GET" || len(ep.Params) == 0 {
+					continue
+				}
+				parsedUrl, err := url.Parse(ep.URL)
+				if err != nil {
+					continue
+				}
 				for _, param := range ep.Params {
-					for _, payload := range payloads {
-						// better URL parsing
-						parsedUrl, err := url.Parse(ep.URL)
-						if err != nil {
-							continue
-						}
-						q := parsedUrl.Query()
-						q.Set(param, payload)
-						parsedUrl.RawQuery = q.Encode()
-						
-						targetURL := parsedUrl.String()
-
-						resp, err := client.Get(targetURL)
-						if err == nil {
-							buf := make([]byte, 5120)
-							n, _ := resp.Body.Read(buf)
-							content := string(buf[:n])
-							_ = resp.Body.Close()
-
-							if strings.Contains(content, "root:x:0:0") ||
-								strings.Contains(content, "[fonts]") ||
-								strings.Contains(content, "PD9waH") {
-
-								return &models.Vulnerability{
-									Target:      target,
-									Name:        "Local File Inclusion (Spider-Discovered)",
-									Severity:    "CRITICAL",
-									CVSS:        8.5,
-									Description: fmt.Sprintf("Critical system file read successfully on parameter discovered by Spider.\nURL: %s\nParameter: %s\nPayload: %s", targetURL, param, payload),
-									Solution:    "Restrict file paths using a whitelist or disable dynamic file inclusion.",
-									Reference:   "OWASP LFI",
-								}
-							}
-						}
-					}
+					u := *parsedUrl
+					q := u.Query()
+					q.Set(param, payload)
+					u.RawQuery = q.Encode()
+					jobs = append(jobs, lfiJob{url: u.String(), param: param, payload: payload, spider: true})
 				}
 			}
 		}
 	}
-	// ===================================
-	return nil
+	endpoints = models.LiveEndpoints(rc, client, target, endpoints)
+	for _, payload := range payloads {
+		for _, ep := range endpoints {
+			for _, param := range params {
+				jobs = append(jobs, lfiJob{url: fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, payload), param: param, payload: payload})
+			}
+		}
+	}
+
+	return rc.First(len(jobs), func(i int) *models.Vulnerability {
+		j := jobs[i]
+		resp, err := client.Get(j.url)
+		if err != nil {
+			return nil
+		}
+		// The whole page: one Read returns what the first packets held, and an
+		// included file sits wherever the template echoes it.
+		content := models.ReadBody(resp, 65536)
+
+		if !strings.Contains(content, "root:x:0:0") && !strings.Contains(content, "[fonts]") && !strings.Contains(content, "PD9waH") {
+			return nil
+		}
+		if j.spider {
+			return &models.Vulnerability{
+				Target:      target,
+				Name:        "Local File Inclusion (Spider-Discovered)",
+				Severity:    "CRITICAL",
+				CVSS:        8.5,
+				Description: fmt.Sprintf("Critical system file read successfully on parameter discovered by Spider.\nURL: %s\nParameter: %s\nPayload: %s", j.url, j.param, j.payload),
+				Solution:    "Restrict file paths using a whitelist or disable dynamic file inclusion.",
+				Reference:   "OWASP LFI",
+			}
+		}
+		return &models.Vulnerability{
+			Target:      target,
+			Name:        "Local File Inclusion (LFI)",
+			Severity:    "CRITICAL",
+			CVSS:        8.5,
+			Description: fmt.Sprintf("Critical system file read successfully.\nURL: %s\nPayload: %s", j.url, j.payload),
+			Solution:    "Restrict file paths using a whitelist or disable dynamic file inclusion.",
+			Reference:   "OWASP LFI",
+		}
+	})
 }

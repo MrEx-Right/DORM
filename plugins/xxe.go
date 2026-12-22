@@ -101,73 +101,70 @@ func (p *XXEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 		"application/soap+xml",
 	}
 
-	// ── Static endpoints scanning ─────────────────────────────────────────
+	// ── Static endpoints, then spider endpoints: one job per request ────
+	type xxeJob struct {
+		url, ct string
+		pl      int
+		spider  bool
+	}
+	var jobs []xxeJob
 	for _, ep := range xmlEndpoints {
-		targetURL := baseURL + ep
-		for _, pl := range payloads {
+		for p := range payloads {
 			for _, ct := range contentTypes {
-				resp, err := client.Post(targetURL, ct, strings.NewReader(pl.XML))
-				if err != nil {
-					continue
-				}
-				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 131072))
-				_ = resp.Body.Close()
-				body := string(bodyBytes)
-
-				if strings.Contains(body, pl.Sig) {
-					return &models.Vulnerability{
-						Target:   target,
-						Name:     pl.Name,
-						Severity: pl.Sev,
-						CVSS:     pl.CVSS,
-						Description: fmt.Sprintf(
-							"%s\nEndpoint: %s\nContent-Type: %s\nProof: '%s' was found in the response.",
-							pl.Desc, targetURL, ct, pl.Sig,
-						),
-						Solution:  "Disable external entity processing in XML parser (FEATURE_SECURE_PROCESSING). Sanitize XML inputs from users.",
-						Reference: "OWASP A05:2021 – Security Misconfiguration / XXE (CWE-611)",
-					}
-				}
+				jobs = append(jobs, xxeJob{baseURL + ep, ct, p, false})
 			}
 		}
 	}
-
-	// ── Spider endpoint integration ─────────────────────────────────────
-	key := "endpoints_" + target.IP
-	if existing, ok := models.SharedData.Load(key); ok {
-		spiderEndpoints := existing.([]models.Endpoint)
-		for _, ep := range spiderEndpoints {
+	if existing, ok := models.SharedData.Load("endpoints_" + target.IP); ok {
+		for _, ep := range existing.([]models.Endpoint) {
 			if ep.Method != "POST" && ep.Method != "GET" {
 				continue
 			}
-			for _, pl := range payloads {
+			for p := range payloads {
 				for _, ct := range contentTypes {
-					resp, err := client.Post(ep.URL, ct, strings.NewReader(pl.XML))
-					if err != nil {
-						continue
-					}
-					bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 131072))
-					_ = resp.Body.Close()
-					body := string(bodyBytes)
-
-					if strings.Contains(body, pl.Sig) {
-						return &models.Vulnerability{
-							Target:   target,
-							Name:     pl.Name + " (Spider-Discovered)",
-							Severity: pl.Sev,
-							CVSS:     pl.CVSS,
-							Description: fmt.Sprintf(
-								"%s\nEndpoint discovered by spider: %s\nContent-Type: %s\nProof: '%s' found.",
-								pl.Desc, ep.URL, ct, pl.Sig,
-							),
-							Solution:  "Disable external entity processing in the XML parser.",
-							Reference: "OWASP XXE (CWE-611)",
-						}
-					}
+					jobs = append(jobs, xxeJob{ep.URL, ct, p, true})
 				}
 			}
 		}
 	}
 
-	return nil
+	return rc.First(len(jobs), func(i int) *models.Vulnerability {
+		j := jobs[i]
+		pl := payloads[j.pl]
+		resp, err := client.Post(j.url, j.ct, strings.NewReader(pl.XML))
+		if err != nil {
+			return nil
+		}
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 131072))
+		_ = resp.Body.Close()
+		if !strings.Contains(string(bodyBytes), pl.Sig) {
+			return nil
+		}
+		if j.spider {
+			return &models.Vulnerability{
+				Target:   target,
+				Name:     pl.Name + " (Spider-Discovered)",
+				Severity: pl.Sev,
+				CVSS:     pl.CVSS,
+				Description: fmt.Sprintf(
+					"%s\nEndpoint discovered by spider: %s\nContent-Type: %s\nProof: '%s' found.",
+					pl.Desc, j.url, j.ct, pl.Sig,
+				),
+				Solution:  "Disable external entity processing in the XML parser.",
+				Reference: "OWASP XXE (CWE-611)",
+			}
+		}
+		return &models.Vulnerability{
+			Target:   target,
+			Name:     pl.Name,
+			Severity: pl.Sev,
+			CVSS:     pl.CVSS,
+			Description: fmt.Sprintf(
+				"%s\nEndpoint: %s\nContent-Type: %s\nProof: '%s' was found in the response.",
+				pl.Desc, j.url, j.ct, pl.Sig,
+			),
+			Solution:  "Disable external entity processing in XML parser (FEATURE_SECURE_PROCESSING). Sanitize XML inputs from users.",
+			Reference: "OWASP A05:2021 – Security Misconfiguration / XXE (CWE-611)",
+		}
+	})
 }

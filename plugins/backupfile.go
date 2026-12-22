@@ -49,14 +49,16 @@ func (p *BackupFilePlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 		}
 	}
 
-	for _, path := range finalBackups {
+	// One job per candidate file, on the run's workers.
+	return rc.First(len(finalBackups), func(i int) *models.Vulnerability {
+		path := finalBackups[i]
 		fullURL := getURL(target, path)
 		resp, err := client.Get(fullURL)
 
 		if err == nil {
 			if resp.StatusCode != 200 {
 				_ = resp.Body.Close()
-				continue
+				return nil
 			}
 
 			header := make([]byte, 512)
@@ -105,6 +107,6 @@ func (p *BackupFilePlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 				}
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }

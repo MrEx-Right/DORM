@@ -31,6 +31,11 @@ const dirBusterMaxWords = 20000
 // one request at a time.
 const dirBusterConcurrency = 20
 
+// dirBusterReportMargin is how long before the run's time limit the scan
+// stops sending new words: the client's 10 s timeout for the requests
+// already in flight, and a few seconds to report.
+const dirBusterReportMargin = 15 * time.Second
+
 // dirBusterWordlists are the path wordlists, in the order their words fill
 // the cap: curated first, then the large lists. wordlists/ also holds lists
 // for other plugins (passwords for brute force, LFI payloads, WordPress
@@ -225,11 +230,23 @@ fileLoop:
 			}
 		}()
 	}
+	// Stop handing out words while there is still time to report: a run
+	// stopped at its time limit is dropped with everything it found,
+	// and on a slow target the list does not fit in the limit.
+	sent := 0
 	for _, word := range words {
+		if rc.Done() || rc.TimeLeft() < dirBusterReportMargin {
+			break
+		}
 		queue <- word
+		sent++
 	}
 	close(queue)
 	wg.Wait()
+	partial := ""
+	if sent < len(words) {
+		partial = fmt.Sprintf("\nThe time limit allowed %d of %d paths; the rest were not tried.\n", sent, len(words))
+	}
 
 	list := func(paths []string) string {
 		var b strings.Builder
@@ -248,6 +265,7 @@ fileLoop:
 		if len(discovered) > 0 {
 			description += fmt.Sprintf("\nOther reachable paths (%d):\n", len(discovered)) + list(discovered)
 		}
+		description += partial
 		return &models.Vulnerability{
 			Target:      target,
 			Name:        "Critical File/Directory Disclosure (Hybrid)",
@@ -264,7 +282,7 @@ fileLoop:
 			Target:      target,
 			Name:        "Forced Browsing: Reachable Paths",
 			Severity:    "INFO",
-			Description: fmt.Sprintf("Total %d paths answered 200 that the site does not link to:\n", len(discovered)) + list(discovered),
+			Description: fmt.Sprintf("Total %d paths answered 200 that the site does not link to:\n", len(discovered)) + list(discovered) + partial,
 			Solution:    "Review whether these paths should be public.",
 			Reference:   "OWASP Forced Browsing",
 		}

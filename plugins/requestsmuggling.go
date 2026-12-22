@@ -109,11 +109,10 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 
 	connect := func() (net.Conn, error) {
 		address := net.JoinHostPort(target.IP, strconv.Itoa(target.Port))
-		dialer := &net.Dialer{Timeout: 5 * time.Second}
 		if target.Port == 443 || target.Port == 8443 {
-			return tls.DialWithDialer(dialer, "tcp", address, &tls.Config{InsecureSkipVerify: true})
+			return rc.DialTLS("tcp", address, 5*time.Second, &tls.Config{InsecureSkipVerify: true})
 		}
-		return net.DialTimeout("tcp", address, 5*time.Second)
+		return rc.DialTimeout("tcp", address, 5*time.Second)
 	}
 
 	// smuggledAnswer reports whether r is the answer to the smuggled request:
@@ -131,6 +130,7 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 		status  int
 		stalled bool
 		ok      bool
+		fast    bool // the probe was answered well inside the stall timeout
 	}
 	cleanProbe := func(bodyLen int) cleanResult {
 		conn, err := connect()
@@ -151,11 +151,13 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 		if _, err := conn.Write([]byte(probe)); err != nil {
 			return cleanResult{}
 		}
+		sent := time.Now()
 		post := readSmuggleResponses(conn, 5*time.Second, 500*time.Millisecond)
 		if len(post.responses) == 0 {
 			return cleanResult{stalled: post.timedOut, ok: post.timedOut}
 		}
-		return cleanResult{status: post.responses[0].status, ok: true}
+		// readSmuggleResponses waits 500 ms of quiet after the answer.
+		return cleanResult{status: post.responses[0].status, ok: true, fast: time.Since(sent) < 2*time.Second}
 	}
 
 	solution := "Disable HTTP/1.1 connection reuse (Keep-Alive) between the front-end and back-end, or normalize/validate Content-Length and Transfer-Encoding framing consistently at both layers."
@@ -172,6 +174,9 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 	// no second component to disagree with it. Only CL.0 counts that case,
 	// since a server answering a Content-Length body as a request ignored a
 	// valid Content-Length (cl0 is true there).
+	// timingAnomaly is the first stall-only signal; it is returned only when
+	// no variant produced a response-based finding.
+	var timingAnomaly *models.Vulnerability
 	var sendAttackThenProbe func(attackPayload, attackName string, cl0, confirming bool) *models.Vulnerability
 	sendAttackThenProbe = func(attackPayload, attackName string, cl0, confirming bool) *models.Vulnerability {
 		conn, err := connect()
@@ -187,6 +192,13 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 
 		pre := readSmuggleResponses(conn, 3*time.Second, time.Second)
 		if pre.closed {
+			return nil
+		}
+		// The attack itself went unanswered: a slow server, not a signal.
+		// The probe would then only measure how slow it still is — under a
+		// scan's own load that was a HIGH "blind/timing" smuggling on a
+		// single IIS server that parses these requests consistently.
+		if len(pre.responses) == 0 {
 			return nil
 		}
 		// The server rejected the attack and is closing the connection (Node
@@ -231,24 +243,50 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 			if !post.timedOut {
 				return nil
 			}
-			if base := cleanProbe(len(attackPayload)); !base.ok || base.stalled {
+			// A confirming run only reports that it stalled again.
+			if confirming {
+				return &models.Vulnerability{}
+			}
+			// Timing alone cannot prove a desync. A server that is slow right
+			// now (the scan itself loads it) stalls at random, and a WAF or IPS
+			// that holds a connection after a malformed Transfer-Encoding stalls
+			// every time. As a HIGH this fired on a single IIS server that
+			// parses these requests consistently. It is kept as an INFO note,
+			// and only when the stall repeats three times out of three, each
+			// time next to a cleanly framed POST whose probe is answered within
+			// 2 seconds.
+			for i := 0; i < 2; i++ {
+				if base := cleanProbe(len(attackPayload)); !base.ok || base.stalled || !base.fast {
+					return nil
+				}
+				if sendAttackThenProbe(attackPayload, attackName, cl0, true) == nil {
+					return nil
+				}
+			}
+			if base := cleanProbe(len(attackPayload)); !base.ok || base.stalled || !base.fast {
 				return nil
 			}
-			// The connection went silent after a request it should have
-			// answered instantly — consistent with the back-end still
-			// blocked on bytes the smuggled prefix consumed. Lower
-			// confidence than a content match, reported as HIGH not CRITICAL.
-			return &models.Vulnerability{
-				Target:      target,
-				Name:        "HTTP Request Smuggling (" + attackName + ", blind/timing)",
-				Severity:    "HIGH",
-				CVSS:        7.5,
-				Description: fmt.Sprintf("After the %s attack request, a follow-up request for \"/\" on the same connection received no response before timeout, while the same request after a cleanly framed POST is answered — consistent with the back-end being desynced. Lower-confidence signal; verify manually before treating as confirmed.\n\nAttack payload:\n%s", attackName, attackPayload),
-				Solution:    solution,
-				Reference:   "PortSwigger: HTTP Request Smuggling",
+			if timingAnomaly == nil {
+				timingAnomaly = &models.Vulnerability{
+					Target:      target,
+					Name:        "HTTP Request Smuggling: Timing Anomaly (" + attackName + ", unconfirmed)",
+					Severity:    "INFO",
+					CVSS:        0,
+					Description: fmt.Sprintf("Three times out of three, on fresh connections, the %s attack request was answered and a follow-up request for \"/\" on the same connection then got no response within 5 seconds, while after a cleanly framed POST of the same size the same request was answered within 2 seconds each time.\n\nThis is what a back-end left waiting for bytes by a desync looks like, but also what a WAF or IPS that holds connections after a malformed Transfer-Encoding header looks like. No smuggled response was observed, so this is not reported as a vulnerability; confirm manually (e.g. Burp's HTTP Request Smuggler) before acting on it.\n\nAttack payload:\n%s", attackName, attackPayload),
+					Solution:    solution,
+					Reference:   "PortSwigger: HTTP Request Smuggling",
+				}
 			}
+			return nil
 		}
 
+		// A desynced connection hands the probe the smuggled request's answer
+		// instead of its own. Two answers are the smuggled request answered
+		// as a pipelined request whose response came late (after the quiet
+		// window above), followed by the probe's own answer — no desync.
+		if len(post.responses) > 1 {
+			return nil
+		}
 		got := post.responses[0]
 		if smuggledAnswer(got) {
 			return &models.Vulnerability{
@@ -344,5 +382,5 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 		return vuln
 	}
 
-	return nil
+	return timingAnomaly
 }

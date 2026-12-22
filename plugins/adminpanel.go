@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"DORM/models"
-	"io"
 	"strings"
 )
 
@@ -34,7 +33,7 @@ func (p *AdminPanelPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 	}
 
 	for _, path := range panels {
-		vuln := checkAdminPanelPath(target, path)
+		vuln := checkAdminPanelPath(rc, target, path)
 		if vuln != nil {
 			return vuln
 		}
@@ -42,17 +41,29 @@ func (p *AdminPanelPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 	return nil
 }
 
-func checkAdminPanelPath(target models.ScanTarget, path string) *models.Vulnerability {
-	resp, err := models.GetClient().Get(getURL(target, path))
+func checkAdminPanelPath(rc *models.RunContext, target models.ScanTarget, path string) *models.Vulnerability {
+	u := getURL(target, path)
+	resp, err := rc.Client().Get(u)
 	if err != nil {
 		return nil
 	}
-	defer func() { _ = resp.Body.Close() }()
+	// Read as much as ProbeSibling does, so the two sizes compare.
+	body := models.ReadBody(resp, 65536)
 
-	// 401 means something IS gating this exact path — that's signal enough
-	// on its own, no content check needed (a generic SPA fallback wouldn't
-	// selectively 401 an admin-shaped path while 200'ing everything else).
+	// A server that answers a random sibling path the same way (a site
+	// that sends its home page for every path, or puts everything behind
+	// one login) has no panel at this path: the hit would be its catch-all
+	// page. Only probed for a candidate hit, so a clean path costs nothing.
+	catchAll := func() bool {
+		return models.ProbeSibling(rc.Client(), u, "GET", "", "").SameAs(resp.StatusCode, len(body))
+	}
+
+	// 401 on this exact path, but not on a random one next to it, means
+	// something is gating it — signal enough without a content check.
 	if resp.StatusCode == 401 {
+		if catchAll() {
+			return nil
+		}
 		return &models.Vulnerability{
 			Target:      target,
 			Name:        "Admin Panel Detection",
@@ -68,10 +79,12 @@ func checkAdminPanelPath(target models.ScanTarget, path string) *models.Vulnerab
 		return nil
 	}
 
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-	bodyLow := strings.ToLower(string(bodyBytes))
+	bodyLow := strings.ToLower(body)
 	for _, sig := range adminPanelSignatures {
 		if strings.Contains(bodyLow, sig) {
+			if catchAll() {
+				return nil
+			}
 			return &models.Vulnerability{
 				Target:      target,
 				Name:        "Admin Panel Detection",
