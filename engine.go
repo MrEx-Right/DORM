@@ -30,6 +30,7 @@ type Engine struct {
 	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
 	Policy         models.Policy   // the scan's WAF Bypass settings
 	Accounts       [2]string       // test accounts for the cross-user checks (rc.Account)
+	Settings       ScanSettings    // Settings page: requests per plugin, time limits
 	plugins        []enginePlugin  // in queue order
 	seen           map[string]bool // host + name + description of reported findings
 }
@@ -37,6 +38,7 @@ type Engine struct {
 // enginePlugin is one plugin the engine runs on every target.
 type enginePlugin struct {
 	plugin models.ScannerPlugin
+	heavy  bool // a payload-grid engine: the Settings page's heavy time limit
 }
 
 // PluginTimeout is one plugin run the engine stopped at its time limit:
@@ -73,9 +75,15 @@ func NewEngine(concurrency int) *Engine {
 	}
 }
 
-// AddPlugin queues p on every target.
+// AddPlugin queues p on every target. A catalog plugin marked Heavy, or a
+// plugin that says it is heavy (a nuclei template with a big wordlist), gets
+// the Settings page's heavy engine time limit.
 func (e *Engine) AddPlugin(p models.ScannerPlugin) {
-	e.plugins = append(e.plugins, enginePlugin{plugin: p})
+	heavy := pluginByName[p.Name()].Heavy
+	if h, ok := p.(interface{ Heavy() bool }); ok && h.Heavy() {
+		heavy = true
+	}
+	e.plugins = append(e.plugins, enginePlugin{plugin: p, heavy: heavy})
 }
 
 func (e *Engine) AddTarget(ip string, port int) {
@@ -92,8 +100,8 @@ func (e *Engine) SetFilter(pluginNames string) {
 	}
 }
 
-// pluginTimeout bounds how long a worker waits on a single plugin.Run call.
-// A timed-out run is abandoned: its
+// pluginTimeout bounds how long a worker waits on a single plugin.Run call
+// when the Settings page gives no limit. A timed-out run is abandoned: its
 // context is cancelled and its route refuses further requests and dials.
 //
 // Was 45s. Several multi-phase engines (SQLi Omni-SQLi, LFI) walk a fixed
@@ -105,6 +113,15 @@ func (e *Engine) SetFilter(pluginNames string) {
 // timeout fired and its goroutine's result was discarded). 45s never gave
 // those engines a fair shot at finishing even phase 1 against a single port.
 const pluginTimeout = 150 * time.Second
+
+// pluginLimit is how long plugin p may run on one target: the Settings
+// page's value for its kind.
+func (e *Engine) pluginLimit(p *enginePlugin) time.Duration {
+	if l := e.Settings.pluginLimit(p.heavy); l > 0 {
+		return l
+	}
+	return pluginTimeout
+}
 
 // job is one plugin on one target.
 type job struct{ t, p int }
@@ -181,8 +198,8 @@ func (e *Engine) runJob(j job) bool {
 	// abandoned run's requests and dials are refused instead of trailing on
 	// after its slot moved on.
 	jobCtx, endJob := context.WithCancel(e.Ctx)
-	limit := pluginTimeout
-	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Accounts: e.Accounts, Deadline: time.Now().Add(limit)}
+	limit := e.pluginLimit(p)
+	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Accounts: e.Accounts, MaxInFlight: e.Settings.EngineWorkers, Deadline: time.Now().Add(limit)}
 	var jr *jobRoute
 	if e.Route != nil {
 		jr = e.Route.forJob(e.Policy)

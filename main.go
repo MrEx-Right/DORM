@@ -97,6 +97,8 @@ func main() {
 	http.HandleFunc("/api/identity/enabled", handleIdentityEnabled) // POST ?on=true|false (off at launch)
 	http.HandleFunc("/api/identity/egress", handleIdentityEgress)   // POST — on-demand egress IP check
 
+	http.HandleFunc("/api/settings", handleSettings) // GET/POST the Settings page (requests per plugin, time limits)
+
 	// DOM-Crawler real-time event stream (SSE)
 	http.HandleFunc("/dom-events", handleDOMEvents)
 

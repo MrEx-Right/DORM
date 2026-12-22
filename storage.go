@@ -91,6 +91,10 @@ func InitDB(path string) {
 	if err != nil {
 		log.Fatalf("[!] Database migration failed: %v", err)
 	}
+	// The Settings page's key/value rows (an older release created it too).
+	if err := database.Exec("CREATE TABLE IF NOT EXISTS system_settings (key TEXT, value TEXT)").Error; err != nil {
+		log.Fatalf("[!] Database migration failed: %v", err)
+	}
 
 	DB = &StorageManager{
 		db: database,

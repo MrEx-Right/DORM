@@ -22,4 +22,5 @@ function switchView(viewName) {
     if (viewName === 'sci') initSCIView();
     if (viewName === 'templates') initTemplatesView();
     if (viewName === 'morph') initMorphView();
+    if (viewName === 'settings') initSettingsView();
 }

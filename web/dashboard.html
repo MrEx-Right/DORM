@@ -2266,6 +2266,24 @@
             .tm-action-row { grid-template-columns: 70px 1fr; }
             .tm-action-row > :last-child { grid-column: 1 / -1; }
         }
+
+        /* SETTINGS PAGE */
+        .st-save { background: #059669; border-color: #059669; padding: 8px 16px; font-size: 12px; }
+        .st-section-head { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-dim); margin-bottom: 6px; }
+        .st-chip { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border-default); color: #CBD5E1; margin: 0 4px 4px 0; }
+        .st-panel h2 { margin: 0; font-size: 20px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 10px; }
+        .st-panel h2 i { color: #22D3EE; }
+        .st-panel p { margin: 6px 0 0; color: var(--text-dim); font-size: 13px; }
+        .st-fields { display: flex; flex-direction: column; }
+        .st-row { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 16px 0; border-top: 1px solid var(--panel-border); cursor: default; }
+        .st-text { display: flex; flex-direction: column; gap: 4px; max-width: 760px; }
+        .st-label { color: #E5E7EB; font-weight: 600; font-size: 14px; }
+        .st-help { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+        .st-input { display: flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 13px; flex-shrink: 0; }
+        .st-input input { width: 110px; }
+        .st-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .st-status { color: #6EE7B7; font-size: 12.5px; }
+        @media (max-width: 760px) { .st-row { flex-direction: column; align-items: flex-start; } }
         .timeout-notice { background: var(--warning-subtle-bg); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-lg);
             padding: 12px 16px; margin: 0 0 18px; color: #FDE68A; font-size: 13px; }
         .timeout-notice-head { font-weight: 700; display: flex; gap: 8px; align-items: center; }
@@ -2359,6 +2377,9 @@
             </div>
             <div class="nav-item" onclick="switchView('history')">
                 <i class="fas fa-history"></i> Scan History
+            </div>
+            <div class="nav-item" onclick="switchView('settings')">
+                <i class="fas fa-sliders"></i> Settings
             </div>
         </div>
 
@@ -2660,6 +2681,27 @@
                     <div class="sm-panel tm-card tm-full">
                         <div class="sm-panel-header"><span><i class="fas fa-scale-unbalanced"></i> Persona Consistency</span><span id="tmConsistencyTag"></span></div>
                         <div class="tm-card-body" id="tmConsistency"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="view-settings" class="view-section">
+            <div class="container">
+                <div class="control-panel st-panel">
+                    <div>
+                        <h2><i class="fas fa-sliders"></i>Settings</h2>
+                        <p>Defaults every scan starts from.</p>
+                    </div>
+                    <div id="settingsFields" class="st-fields"></div>
+                    <div class="st-actions">
+                        <button class="st-save" onclick="saveSettings()"><i class="fas fa-floppy-disk"></i> SAVE</button>
+                        <button class="tm-btn-ghost" onclick="resetSettings()"><i class="fas fa-rotate-left"></i> DEFAULTS</button>
+                        <span id="settingsStatus" class="st-status"></span>
+                    </div>
+                    <div class="st-heavy">
+                        <div class="st-section-head">Heavy engines</div>
+                        <div id="settingsHeavy"></div>
                     </div>
                 </div>
             </div>
@@ -3290,6 +3332,7 @@
         <script src="js/template-builder.js"></script>
         <script src="js/supply-chain.js"></script>
         <script src="js/traffic-morph.js"></script>
+        <script src="js/settings.js"></script>
         <script src="js/legacy.js"></script>
         <script src="js/init.js"></script>
 
