@@ -12,5 +12,10 @@ type PluginDescriptor struct {
 	// gets the Settings page's heavy engine time limit.
 	Heavy bool `json:"heavy,omitempty"`
 
+	// Pool marks an entry that stands for many engine jobs (Nuclei
+	// Templates: one job per template). The scan handler queues those
+	// jobs when the entry is selected; the entry's own plugin never runs.
+	Pool bool `json:"pool,omitempty"`
+
 	New func() ScannerPlugin `json:"-"`
 }

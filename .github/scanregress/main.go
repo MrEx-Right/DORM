@@ -1,5 +1,6 @@
-// scanregress runs one full DORM scan (plugins=ALL) against the nightly lab
-// targets and compares the findings with baseline.json:
+// scanregress runs one full DORM scan (plugins=ALL, without the Nuclei
+// templates) against the nightly lab targets and compares the findings with
+// baseline.json:
 //
 //   - expected:            must be found; a missing one is a lost detection
 //   - knownFalsePositives: tolerated while unfixed (warning); once one stops
@@ -226,6 +227,10 @@ func scan(base string, hosts []string, timeout time.Duration) ([]finding, error)
 	q := url.Values{}
 	q.Set("targets", strings.Join(hosts, ","))
 	q.Set("plugins", "ALL")
+	// ALL includes the Nuclei Templates pool: some 11,000 more jobs per target,
+	// from a release that changes daily, whose findings no recorded baseline
+	// can hold. No template has this ID, so only the built-in plugins run.
+	q.Set("nucleiIds", "none")
 	c := &http.Client{Timeout: timeout}
 	resp, err := c.Get(base + "/scan?" + q.Encode())
 	if err != nil {

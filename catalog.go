@@ -2,6 +2,7 @@ package main
 
 import (
 	"DORM/models"
+	"DORM/nuclei"
 	"DORM/plugins"
 	"DORM/plugins/bflaengine"
 	"DORM/plugins/blindrceengine"
@@ -70,6 +71,9 @@ var pluginCatalog = buildCatalog([]pd{
 		New: func() models.ScannerPlugin { return &plugins.DOMScannerPlugin{} }},
 	{ID: "passive-cve", Category: catVuln, OptIn: true,
 		New: func() models.ScannerPlugin { return &plugins.PassiveCVEPlugin{} }},
+	// One engine job per loaded nuclei-templates template (nuclei/).
+	{ID: "nuclei-templates", Category: catVuln, Pool: true,
+		New: func() models.ScannerPlugin { return nuclei.PoolPlugin{} }},
 
 	// ── Active core scanners ──
 	plugin("banner-grab", catRecon, func() models.ScannerPlugin { return &plugins.BannerGrabPlugin{} }),

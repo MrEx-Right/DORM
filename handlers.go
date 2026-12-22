@@ -629,6 +629,9 @@ WaitLoop:
 		if d.OptIn && (d.ID != "passive-cve" || !cveRadarEnabled) {
 			continue
 		}
+		if d.Pool {
+			continue // expanded into its own jobs below (addNucleiTemplates)
+		}
 		engine.AddPlugin(d.New())
 	}
 
@@ -654,6 +657,10 @@ WaitLoop:
 			engine.AllowedPlugins[tpl.Name] = true
 		}
 	}
+
+	// Nuclei Templates (Plugins page): one engine job per template, queued
+	// after the built-in plugins.
+	addNucleiTemplates(engine, r.URL.Query())
 
 	if len(activeTargets) == 0 {
 		// Send explicit error to frontend so it doesn't just silently stop

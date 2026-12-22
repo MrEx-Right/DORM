@@ -4,6 +4,7 @@ import (
 	"DORM/analyzer"
 	"DORM/cve"
 	"DORM/models"
+	"DORM/nuclei"
 	"DORM/plugins/promptinjectionengine"
 	"DORM/sitemapper"
 	"fmt"
@@ -51,6 +52,10 @@ func main() {
 	// request after the cache goes stale.
 	cve.StartKEVSync()
 
+	// 2c. Nuclei templates: load what is on disk and fetch the latest
+	// projectdiscovery/nuclei-templates release in the background.
+	nuclei.Start()
+
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		http.ServeFile(w, r, "web/dashboard.html")
@@ -96,6 +101,11 @@ func main() {
 	http.HandleFunc("/api/identity/persona", handleIdentityPersona) // POST ?mode=rotate|sticky
 	http.HandleFunc("/api/identity/enabled", handleIdentityEnabled) // POST ?on=true|false (off at launch)
 	http.HandleFunc("/api/identity/egress", handleIdentityEgress)   // POST — on-demand egress IP check
+
+	// Nuclei Templates
+	http.HandleFunc("/api/nuclei/status", handleNucleiStatus)
+	http.HandleFunc("/api/nuclei/sync", handleNucleiSync)     // POST — fetch the latest release
+	http.HandleFunc("/api/nuclei/reload", handleNucleiReload) // POST — re-read nuclei-templates/
 
 	http.HandleFunc("/api/settings", handleSettings) // GET/POST the Settings page (requests per plugin, time limits)
 
