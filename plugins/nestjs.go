@@ -14,12 +14,12 @@ type NestJSPlugin struct{}
 
 func (p *NestJSPlugin) Name() string { return "NestJS Security Misconfiguration Scanner" }
 
-func (p *NestJSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *NestJSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

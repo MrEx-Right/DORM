@@ -11,12 +11,12 @@ type SymfonyPlugin struct{}
 
 func (p *SymfonyPlugin) Name() string { return "Symfony Security Misconfiguration Scanner" }
 
-func (p *SymfonyPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SymfonyPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

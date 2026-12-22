@@ -11,12 +11,12 @@ type ExpressJSPlugin struct{}
 
 func (p *ExpressJSPlugin) Name() string { return "Express/Node.js Security Misconfiguration Scanner" }
 
-func (p *ExpressJSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ExpressJSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

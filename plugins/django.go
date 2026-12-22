@@ -11,12 +11,12 @@ type DjangoPlugin struct{}
 
 func (p *DjangoPlugin) Name() string { return "Django Security Misconfiguration Scanner" }
 
-func (p *DjangoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DjangoPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

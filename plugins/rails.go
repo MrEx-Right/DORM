@@ -11,12 +11,12 @@ type RailsPlugin struct{}
 
 func (p *RailsPlugin) Name() string { return "Ruby on Rails Security Misconfiguration Scanner" }
 
-func (p *RailsPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *RailsPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

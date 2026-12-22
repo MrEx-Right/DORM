@@ -11,12 +11,12 @@ type AspNetCorePlugin struct{}
 
 func (p *AspNetCorePlugin) Name() string { return "ASP.NET Core Security Misconfiguration Scanner" }
 
-func (p *AspNetCorePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *AspNetCorePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

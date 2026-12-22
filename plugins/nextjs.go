@@ -14,12 +14,12 @@ type NextJSPlugin struct{}
 
 func (p *NextJSPlugin) Name() string { return "Next.js Security Misconfiguration Scanner" }
 
-func (p *NextJSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *NextJSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────

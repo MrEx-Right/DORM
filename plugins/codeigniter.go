@@ -11,12 +11,12 @@ type CodeIgniterPlugin struct{}
 
 func (p *CodeIgniterPlugin) Name() string { return "CodeIgniter Security Misconfiguration Scanner" }
 
-func (p *CodeIgniterPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CodeIgniterPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Fingerprint ──────────────────────────────────────────────────────────
