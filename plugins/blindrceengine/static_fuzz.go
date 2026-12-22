@@ -7,21 +7,24 @@ import (
 	"net/url"
 )
 
-// RunStaticFuzz is Phase 1: fuzz a curated list of common endpoint/parameter
-// combinations with the obfuscated sleep payloads.
-func RunStaticFuzz(client *http.Client, baseURL string, target models.ScanTarget, probes2, probes7 []RCEPayload) *models.Vulnerability {
-	endpoints := []string{
-		"/", "/ping.php", "/status.php", "/check.php", "/test.php",
-		"/admin.php", "/exec.php", "/cmd.php", "/run.php", "/api/exec",
-		"/api/run", "/api/ping", "/api/status",
-	}
+// StaticEndpoints are the guessed paths of the static fuzz phase; the plugin
+// keeps only the ones the target serves (models.LiveEndpoints).
+var StaticEndpoints = []string{
+	"/", "/ping.php", "/status.php", "/check.php", "/test.php",
+	"/admin.php", "/exec.php", "/cmd.php", "/run.php", "/api/exec",
+	"/api/run", "/api/ping", "/api/status",
+}
+
+// RunStaticFuzz fuzzes common parameters of the given endpoints with the
+// obfuscated sleep payloads.
+func RunStaticFuzz(client *http.Client, baseURL string, target models.ScanTarget, endpoints []string, probes2, probes7 []RCEPayload) *models.Vulnerability {
 	params := []string{
 		"cmd", "ip", "host", "addr", "query", "file", "download",
 		"path", "exec", "command", "ping", "target", "run", "shell",
 	}
 
 	for _, ep := range endpoints {
-		baseline := MeasureBaseline(target, ep)
+		baseline := MeasureBaseline(client, target, ep)
 
 		for _, param := range params {
 			for i, p2 := range probes2 {

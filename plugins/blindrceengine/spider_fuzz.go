@@ -20,7 +20,7 @@ func RunSpiderFuzz(client *http.Client, target models.ScanTarget, probes2, probe
 	for _, ep := range spiderEndpoints {
 		// ── PHASE 2: GET endpoints ──────────────────────────────────
 		if ep.Method == "GET" && len(ep.Params) > 0 {
-			baseline := MeasureBaseline(target, "/")
+			baseline := MeasureBaseline(client, target, "/")
 
 			for _, param := range ep.Params {
 				for i, p2 := range probes2 {
@@ -64,7 +64,7 @@ func RunSpiderFuzz(client *http.Client, target models.ScanTarget, probes2, probe
 
 		// ── PHASE 3: POST endpoints ──────────────────────────────────
 		if ep.Method == "POST" && len(ep.Params) > 0 {
-			baseline := MeasureBaseline(target, "/")
+			baseline := MeasureBaseline(client, target, "/")
 
 			for _, param := range ep.Params {
 				for i, p2 := range probes2 {

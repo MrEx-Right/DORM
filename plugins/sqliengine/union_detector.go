@@ -3,6 +3,7 @@ package sqliengine
 import (
 	"DORM/models"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -51,7 +52,7 @@ func RunUnionDetection(client *http.Client, baseURL string, target models.ScanTa
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
 				_ = resp.Body.Close()
 
-				if strings.Contains(string(body), canary) {
+				if canaryExtracted(string(body), unionPayload, canary) {
 					return &models.Vulnerability{
 						Target:   target,
 						Name:     "SQL Injection (UNION-Based Data Extraction)",
@@ -75,7 +76,10 @@ func RunUnionDetection(client *http.Client, baseURL string, target models.ScanTa
 // detectColumnCount uses ORDER BY to find the number of columns.
 func detectColumnCount(client *http.Client, baseURL, ep, param string, baseBody []byte) int {
 	for i := 1; i <= 15; i++ {
-		orderURL := fmt.Sprintf("%s%s?%s=1 ORDER BY %d--", baseURL, ep, param, i)
+		// Escaped: sent raw, the spaces broke the request line, every
+		// server answered a short 400, and the size drop below read it as
+		// "i-1 columns".
+		orderURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(fmt.Sprintf("1 ORDER BY %d--", i)))
 		resp, err := client.Get(orderURL)
 		if err != nil {
 			break
@@ -96,4 +100,25 @@ func detectColumnCount(client *http.Client, baseURL, ep, param string, baseBody 
 		}
 	}
 	return 0
+}
+
+// canaryExtracted reports whether body shows canary as data the query
+// returned, not as part of the payload written back: a page that echoes
+// the parameter (a search page) shows the canary inside the echoed
+// payload, and that was reported as a CRITICAL UNION extraction. The
+// echo is taken out (also HTML-escaped), and a canary left right after a
+// quote is a cut-off echo of '<canary>'.
+func canaryExtracted(body, payload, canary string) bool {
+	b := strings.ReplaceAll(html.UnescapeString(body), payload, "")
+	for i := strings.Index(b, canary); i >= 0; {
+		if i == 0 || (b[i-1] != '\'' && b[i-1] != '"') {
+			return true
+		}
+		next := strings.Index(b[i+1:], canary)
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return false
 }

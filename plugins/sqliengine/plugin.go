@@ -43,9 +43,10 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 		"order", "sort", "category", "ref",
 	}
 
-	// ══════════════════════════════════════════════════════════════════════
-	// PHASE 1 — Error-Based SQLi (WAF-adaptive payloads)
-	// ══════════════════════════════════════════════════════════════════════
+	// Only the guessed paths the target really serves get the payload grid.
+	endpoints = models.LiveEndpoints(rc, client, target, endpoints)
+
+	// Error-based payloads (WAF-adaptive), for the spider phase and Phase 1.
 	errorPayloads := GetErrorPayloads(wafType)
 
 	// "Case Alternation" toggle in the WAF Bypass sidebar — doubles the
@@ -61,37 +62,93 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 		errorPayloads = append(errorPayloads, altPayloads...)
 	}
 
-	for _, ep := range endpoints {
-		for _, param := range params {
-			for _, payload := range errorPayloads {
-				targetURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload))
-				resp, err := client.Get(targetURL)
-				if err != nil {
-					continue
-				}
-				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
-				_ = resp.Body.Close()
-				bodyStr := string(bodyBytes)
-
-				for _, errMsg := range DBErrors {
-					if strings.Contains(bodyStr, errMsg) {
-						db := FingerprintDB(bodyStr)
-						return &models.Vulnerability{
-							Target:   target,
-							Name:     "SQL Injection (Error-Based)",
-							Severity: "CRITICAL",
-							CVSS:     9.8,
-							Description: fmt.Sprintf(
-								"Database error triggered (Error-Based SQLi).\nURL: %s\nPayload: %s\nError Match: %s\nDetected DB: %s",
-								targetURL, payload, errMsg, db,
-							),
-							Solution:  "Use Prepared Statements / Parameterized Queries.",
-							Reference: "OWASP A03:2021 – Injection",
-						}
+	// ══════════════════════════════════════════════════════════════════════
+	// PHASE 0 — Spider Endpoint Integration (GET + POST)
+	// The pages the spider found are real and take these parameters:
+	// they go before the guessed grid, which a slow target may not finish.
+	// ══════════════════════════════════════════════════════════════════════
+	key := "endpoints_" + target.IP
+	if existing, ok := models.SharedData.Load(key); ok {
+		type job struct{ url, control, param, payload string }
+		var jobs []job
+		for _, ep := range existing.([]models.Endpoint) {
+			if ep.Method != "GET" || len(ep.Params) == 0 {
+				continue
+			}
+			for _, param := range ep.Params {
+				for _, payload := range errorPayloads {
+					u, err := url.Parse(ep.URL)
+					if err != nil {
+						continue
 					}
+					q := u.Query()
+					q.Set(param, payload)
+					u.RawQuery = q.Encode()
+					c := *u
+					q.Set(param, "1")
+					c.RawQuery = q.Encode()
+					jobs = append(jobs, job{u.String(), c.String(), param, payload})
 				}
 			}
 		}
+		if v := rc.First(len(jobs), func(i int) *models.Vulnerability {
+			j := jobs[i]
+			errMsg, db, ok := errorMatch(client, j.url, j.control)
+			if !ok {
+				return nil
+			}
+			return &models.Vulnerability{
+				Target:   target,
+				Name:     "SQL Injection (Spider-Discovered Endpoint)",
+				Severity: "CRITICAL",
+				CVSS:     9.8,
+				Description: fmt.Sprintf(
+					"Database error triggered on spider-discovered endpoint.\nURL: %s\nParam: %s  Payload: %s\nError: %s  DB: %s",
+					j.url, j.param, j.payload, errMsg, db,
+				),
+				Solution:  "Use Prepared Statements.",
+				Reference: "OWASP A03:2021 – Injection",
+			}
+		}); v != nil {
+			return v
+		}
+	}
+
+	// ══════════════════════════════════════════════════════════════════════
+	// PHASE 1 — Error-Based SQLi on the guessed paths
+	// ══════════════════════════════════════════════════════════════════════
+	// One job per request, on the run's workers (rc.First keeps the
+	// first finding in loop order, one at a time with a WAF Bypass delay).
+	type job struct{ url, control, payload string }
+	var jobs []job
+	for _, ep := range endpoints {
+		for _, param := range params {
+			control := fmt.Sprintf("%s%s?%s=1", baseURL, ep, param)
+			for _, payload := range errorPayloads {
+				jobs = append(jobs, job{fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload)), control, payload})
+			}
+		}
+	}
+	if v := rc.First(len(jobs), func(i int) *models.Vulnerability {
+		targetURL, payload := jobs[i].url, jobs[i].payload
+		errMsg, db, ok := errorMatch(client, targetURL, jobs[i].control)
+		if !ok {
+			return nil
+		}
+		return &models.Vulnerability{
+			Target:   target,
+			Name:     "SQL Injection (Error-Based)",
+			Severity: "CRITICAL",
+			CVSS:     9.8,
+			Description: fmt.Sprintf(
+				"Database error triggered (Error-Based SQLi).\nURL: %s\nPayload: %s\nError Match: %s\nDetected DB: %s",
+				targetURL, payload, errMsg, db,
+			),
+			Solution:  "Use Prepared Statements / Parameterized Queries.",
+			Reference: "OWASP A03:2021 – Injection",
+		}
+	}); v != nil {
+		return v
 	}
 
 	// ══════════════════════════════════════════════════════════════════════
@@ -102,36 +159,34 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 	// actually resolves.
 	// ══════════════════════════════════════════════════════════════════════
 	if rc.ScanPolicy().HPP {
+		var urls, controls []string
 		for _, ep := range endpoints {
 			for _, param := range params {
 				q := bypassers.PolluteParam(url.Values{}, param, "1", `' OR 1=1--`)
-				targetURL := fmt.Sprintf("%s%s?%s", baseURL, ep, q.Encode())
-				resp, err := client.Get(targetURL)
-				if err != nil {
-					continue
-				}
-				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
-				_ = resp.Body.Close()
-				bodyStr := string(bodyBytes)
-
-				for _, errMsg := range DBErrors {
-					if strings.Contains(bodyStr, errMsg) {
-						db := FingerprintDB(bodyStr)
-						return &models.Vulnerability{
-							Target:   target,
-							Name:     "SQL Injection (HTTP Parameter Pollution)",
-							Severity: "CRITICAL",
-							CVSS:     9.8,
-							Description: fmt.Sprintf(
-								"Database error triggered via a duplicated ('polluted') query parameter — the backend resolved a different occurrence of the parameter than a WAF/proxy inspecting only the first or last one would have.\nURL: %s\nError Match: %s\nDetected DB: %s",
-								targetURL, errMsg, db,
-							),
-							Solution:  "Use Prepared Statements / Parameterized Queries. Reject requests with duplicate parameter names, or explicitly define and enforce single-value handling.",
-							Reference: "OWASP A03:2021 – Injection",
-						}
-					}
-				}
+				urls = append(urls, fmt.Sprintf("%s%s?%s", baseURL, ep, q.Encode()))
+				controls = append(controls, fmt.Sprintf("%s%s?%s=1", baseURL, ep, param))
 			}
+		}
+		if v := rc.First(len(urls), func(i int) *models.Vulnerability {
+			targetURL := urls[i]
+			errMsg, db, ok := errorMatch(client, targetURL, controls[i])
+			if !ok {
+				return nil
+			}
+			return &models.Vulnerability{
+				Target:   target,
+				Name:     "SQL Injection (HTTP Parameter Pollution)",
+				Severity: "CRITICAL",
+				CVSS:     9.8,
+				Description: fmt.Sprintf(
+					"Database error triggered via a duplicated ('polluted') query parameter — the backend resolved a different occurrence of the parameter than a WAF/proxy inspecting only the first or last one would have.\nURL: %s\nError Match: %s\nDetected DB: %s",
+					targetURL, errMsg, db,
+				),
+				Solution:  "Use Prepared Statements / Parameterized Queries. Reject requests with duplicate parameter names, or explicitly define and enforce single-value handling.",
+				Reference: "OWASP A03:2021 – Injection",
+			}
+		}); v != nil {
+			return v
 		}
 	}
 
@@ -144,58 +199,9 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 	}
 
 	// ══════════════════════════════════════════════════════════════════════
-	// PHASE 3 — Spider Endpoint Integration (GET + POST)
-	// ══════════════════════════════════════════════════════════════════════
-	key := "endpoints_" + target.IP
-	if existing, ok := models.SharedData.Load(key); ok {
-		spiderEndpoints := existing.([]models.Endpoint)
-		for _, ep := range spiderEndpoints {
-			if ep.Method == "GET" && len(ep.Params) > 0 {
-				for _, param := range ep.Params {
-					for _, payload := range errorPayloads {
-						u, err := url.Parse(ep.URL)
-						if err != nil {
-							continue
-						}
-						q := u.Query()
-						q.Set(param, payload)
-						u.RawQuery = q.Encode()
-
-						resp, err := client.Get(u.String())
-						if err != nil {
-							continue
-						}
-						bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
-						_ = resp.Body.Close()
-						bodyStr := string(bodyBytes)
-
-						for _, errMsg := range DBErrors {
-							if strings.Contains(bodyStr, errMsg) {
-								db := FingerprintDB(bodyStr)
-								return &models.Vulnerability{
-									Target:   target,
-									Name:     "SQL Injection (Spider-Discovered Endpoint)",
-									Severity: "CRITICAL",
-									CVSS:     9.8,
-									Description: fmt.Sprintf(
-										"Database error triggered on spider-discovered endpoint.\nURL: %s\nParam: %s  Payload: %s\nError: %s  DB: %s",
-										u.String(), param, payload, errMsg, db,
-									),
-									Solution:  "Use Prepared Statements.",
-									Reference: "OWASP A03:2021 – Injection",
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// ══════════════════════════════════════════════════════════════════════
 	// PHASE 4 — Header Injection SQLi
 	// ══════════════════════════════════════════════════════════════════════
-	headerResult := RunHeaderInjection(client, baseURL, target)
+	headerResult := RunHeaderInjection(rc, client, baseURL, target)
 	if headerResult != nil {
 		return headerResult
 	}
@@ -211,7 +217,7 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 	// ══════════════════════════════════════════════════════════════════════
 	// PHASE 6 — POST / Auth Bypass
 	// ══════════════════════════════════════════════════════════════════════
-	postResult := RunPostAuthBypass(client, baseURL, target)
+	postResult := RunPostAuthBypass(rc, client, baseURL, target)
 	if postResult != nil {
 		return postResult
 	}
@@ -311,4 +317,43 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// errorMatch fetches u and returns the DB error it shows, if any, and only
+// if control (the same request with a harmless value) does not show it too:
+// strings such as "SQL syntax" or "Query failed" are ordinary text on a page
+// about databases, and a page that always shows one is not an injection.
+func errorMatch(client *http.Client, u, control string) (errMsg, db string, ok bool) {
+	body, ok := fetchBody(client, u)
+	if !ok {
+		return "", "", false
+	}
+	e := firstDBError(body)
+	if e == "" {
+		return "", "", false
+	}
+	if cb, ok := fetchBody(client, control); !ok || strings.Contains(cb, e) {
+		return "", "", false
+	}
+	return e, FingerprintDB(body), true
+}
+
+// firstDBError returns the first DBErrors entry in body, or "".
+func firstDBError(body string) string {
+	for _, e := range DBErrors {
+		if strings.Contains(body, e) {
+			return e
+		}
+	}
+	return ""
+}
+
+func fetchBody(client *http.Client, u string) (string, bool) {
+	resp, err := client.Get(u)
+	if err != nil {
+		return "", false
+	}
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	_ = resp.Body.Close()
+	return string(bodyBytes), true
 }

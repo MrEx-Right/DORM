@@ -21,11 +21,15 @@ func (p *BlindRCEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 	probes2 := GenerateRCEPayloads(2)
 	probes7 := GenerateRCEPayloads(7)
 
-	if vuln := RunStaticFuzz(client, baseURL, target, probes2, probes7); vuln != nil {
+	// The spider's pages first: they are real, and the sequential timing
+	// probes of the guessed grid can take the whole time limit on a slow
+	// target.
+	if vuln := RunSpiderFuzz(client, target, probes2, probes7); vuln != nil {
 		return vuln
 	}
 
-	if vuln := RunSpiderFuzz(client, target, probes2, probes7); vuln != nil {
+	endpoints := models.LiveEndpoints(rc, client, target, StaticEndpoints)
+	if vuln := RunStaticFuzz(client, baseURL, target, endpoints, probes2, probes7); vuln != nil {
 		return vuln
 	}
 
