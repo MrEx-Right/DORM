@@ -8,7 +8,9 @@ window.addEventListener('load', async () => {
         // Build once and assign once — `innerHTML +=` inside the loop re-parsed
         // and rebuilt the whole grid on every plugin (O(n^2) for ~100 plugins).
         const parts = [];
-        for (const [category, plugins] of Object.entries(groupedPlugins)) {
+        // [{category, plugins: [{id, name, ...}]}] from the plugin catalog (catalog.go).
+        // The checkbox value is the plugin ID: the scan filter resolves it to Name().
+        for (const { category, plugins } of groupedPlugins) {
 
             // Add Category Header
             const catClass = category.replace(/\W/g, '');
@@ -22,11 +24,12 @@ window.addEventListener('load', async () => {
             `);
 
             plugins.forEach(p => {
-                const escaped = escapeHtml(p);
+                const id = escapeHtml(p.id);
+                const escaped = escapeHtml(p.name);
                 parts.push(`
                     <label class="plugin-item active-plugin category-${catClass}">
                         <div class="plugin-checkbox-wrapper">
-                            <input type="checkbox" class="plugin-check custom-checkbox" onchange="this.closest('.plugin-item').classList.toggle('active-plugin', this.checked)" value="${escaped}" checked>
+                            <input type="checkbox" class="plugin-check custom-checkbox" onchange="this.closest('.plugin-item').classList.toggle('active-plugin', this.checked)" value="${id}" checked>
                             <span>${escaped}</span>
                         </div>
                     </label>

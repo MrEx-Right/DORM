@@ -140,56 +140,6 @@ func isVersionLessThan(v1, v2 string) bool {
 	return false
 }
 
-// ==========================================
-// INVENTORY LIST FOR UI
-// ==========================================
-func GetPluginInventory() map[string][]string {
-	return map[string][]string{
-		"Recon & Info Gathering": {
-			"Open Port Detection", "Service Banner Info", "Basic File Scan", "PHP Info Check", "WAF Detection",
-			"CMS Detection", "Security.txt File", "Email Disclosure", "System Metrics Exposure", "Open Directory Listing",
-			"Unnecessary Port Warning",
-		},
-		"Injection Vulnerabilities": {
-			"SQL Injection Scanner", "XSS (Cross-Site Scripting)", "LFI (Local File Inclusion)", "Blind Command Injection (Time)",
-			"XXE Injection", "CRLF Injection", "Java Deserialization Risk", "Node.js Prototype Pollution", "Directory Traversal",
-			"Apache Struts RCE", "NoSQL Injection (MongoDB)",
-		},
-		"Misconfiguration & Exposure": {
-			"Security Headers Analysis", "SSL Certificate Check", "CORS Misconfiguration", "Spring Boot Actuator",
-			"Git Configuration", "Backup File", "Apache Server Status", "DS_Store Disclosure", "HTTP TRACE Method",
-			"ENV File Disclosure", "Laravel Debug Mode", "Docker API Exposure", "WebDAV Methods", "Clickjacking Check",
-			"GraphQL Schema Disclosure", "Swagger UI Detection", "Host Header Injection", "HSTS (HTTPS Enforcement)",
-			"Editor/Config File Disclosure", "Config.json Disclosure", "Laravel .env Disclosure", "ColdFusion Debugging",
-			"Nginx Alias Traversal", "Terraform State Exposure",
-		},
-		"Cloud & Infrastructure": {
-			"S3 Bucket Detection", "Multi-Cloud Storage Exposure (Bucket/Blob Takeover)", "Kubernetes Kubelet API",
-			"Docker Registry Exposure", "Redis Unauthorized Access",
-			"MongoDB Unauthorized Access", "Elasticsearch Disclosure", "Memcached Stats", "Anonymous FTP", "SMTP Open Relay",
-			"SSRF Cloud Metadata",
-		},
-		"AI & LLM Infrastructure": {
-			"AI/Vector Database Unauthorized Access", "AI/LLM Prompt Injection Scanner",
-			"AI Dependency Hallucination (Slopsquatting) Scanner", "MCP Server Exposure Scanner",
-		},
-		"Authentication & Sessions": {
-			"WordPress User Disclosure", "Open Redirect", "Cookie Security", "Tomcat Manager Panel", "Admin Panel Bypass (IP Spoof)",
-			"IDOR / Unauthorized Access Test", "Jenkins Script Console", "Subdomain Takeover Risk", "ASP.NET ViewState Encryption",
-			"GitLab User Enum", "JWT None Algorithm", "Shadow API Discovery", "Admin Panel Finder",
-			"403/401 Authorization Bypass", "BFLA/BOLA — Broken Function & Object Level Authorization",
-		},
-		"Advanced Logic": {
-			"SSTI Test", "Dangerous HTTP Methods", "HTTP Request Smuggling", "Race Condition Tester", "Web Cache Poisoning",
-			"Web Cache Deception", "Arbitrary File Upload (RCE)", "IP Spoof — Rate-Limit & WAF Bypass",
-		},
-		"Vulnerability Checks": {
-			"API Key in JS Files", "Webpack Source Map & Secret Harvester", "Weak TLS Cipher Suites Scanner",
-			"WordPress Enumeration & CVE Scanner",
-		},
-	}
-}
-
 // readBody reads the response body up to maxBytes and closes it.
 func readBody(resp *http.Response, maxBytes int64) string {
 	if resp == nil {

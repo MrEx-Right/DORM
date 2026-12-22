@@ -6,17 +6,6 @@ import (
 	"DORM/dom"
 	"DORM/models"
 	"DORM/plugins"
-	"DORM/plugins/bflaengine"
-	"DORM/plugins/blindrceengine"
-	"DORM/plugins/idorengine"
-	"DORM/plugins/jwtengine"
-	"DORM/plugins/nosqliengine"
-	"DORM/plugins/promptinjectionengine"
-	"DORM/plugins/sqliengine"
-	"DORM/plugins/ssrfengine"
-	"DORM/plugins/sstiengine"
-	"DORM/plugins/wafengine"
-	"DORM/plugins/xssengine"
 	"DORM/sci"
 	"DORM/sitemapper"
 	"DORM/templates"
@@ -58,7 +47,7 @@ func openBrowser(url string) {
 // Endpoint sending plugin list to UI
 func handlePluginList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(plugins.GetPluginInventory())
+	_ = json.NewEncoder(w).Encode(pluginGroups())
 }
 
 // handleDOMEvents streams real-time DOM-Crawler events to the UI via SSE.
@@ -630,131 +619,16 @@ WaitLoop:
 	engine.Route = scanRoute
 	engine.Policy = root
 
-	// ── Engine-Powered Plugins (Prioritized) ──
-	engine.AddPlugin(&wafengine.WAFDetectorPlugin{})  // WAF Detection — Runs FIRST
-	engine.AddPlugin(&xssengine.XSSPlugin{})          // XSS Engine
-	engine.AddPlugin(&sqliengine.SQLInjectionPlugin{}) // SQLi Engine
-	engine.AddPlugin(&nosqliengine.NoSQLPlugin{})     // NoSQLi Engine
-	engine.AddPlugin(&idorengine.IDORPlugin{})        // IDOR Engine
-
-	engine.AddPlugin(&plugins.FingerprintPlugin{}) //Fingerprinting
-	engine.AddPlugin(&plugins.TLSCheckPlugin{})    //TLS Check
-	engine.AddPlugin(&plugins.BruteForcePlugin{})  //Brute Force
-	engine.AddPlugin(&SpiderPlugin{})              //Spider
-	engine.AddPlugin(&plugins.EDBPlugin{})         //Exploit DB
-	engine.AddPlugin(&plugins.PortCheckPlugin{})        // Open Port Detection
-	engine.AddPlugin(&plugins.UnnecessaryPortsPlugin{}) // Unnecessary/Dev Port Exposure
-	engine.AddPlugin(&plugins.DOMScannerPlugin{})       // DOM XSS & SPA Scanner (Chrome)
-
-	// Passive CVE Check
-	if cveRadarEnabled {
-		engine.AddPlugin(&plugins.PassiveCVEPlugin{}) // Passive CVE (Only if selected)
+	// Every plugin in catalog order (catalog.go). Passive CVE is opt-in.
+	for _, d := range pluginCatalog {
+		if d.OptIn && (d.ID != "passive-cve" || !cveRadarEnabled) {
+			continue
+		}
+		engine.AddPlugin(d.New())
 	}
 
-	// Active Core Scanners
-	engine.AddPlugin(&plugins.BannerGrabPlugin{})
-	engine.AddPlugin(&plugins.HTTPHeaderPlugin{})
-	engine.AddPlugin(&plugins.SSLCheckPlugin{})
-	engine.AddPlugin(&plugins.DirBusterPlugin{})
-	engine.AddPlugin(&plugins.CORSCheckPlugin{})
-	engine.AddPlugin(&plugins.WPUserEnumPlugin{})
-	engine.AddPlugin(&plugins.PHPInfoPlugin{})
-	engine.AddPlugin(&plugins.OpenRedirectPlugin{})
-
-	engine.AddPlugin(&plugins.LFIPlugin{})
-	engine.AddPlugin(&plugins.SpringBootPlugin{})
-	engine.AddPlugin(&plugins.GitConfigPlugin{})
-	engine.AddPlugin(&plugins.BackupFilePlugin{})
-	engine.AddPlugin(&plugins.ApacheStatusPlugin{})
-	engine.AddPlugin(&plugins.DSStorePlugin{})
-	engine.AddPlugin(&plugins.TraceMethodPlugin{})
-	engine.AddPlugin(&plugins.EnvFilePlugin{})
-
-	engine.AddPlugin(&plugins.CMSTestPlugin{})
-	engine.AddPlugin(&plugins.AdminPanelPlugin{})
-	engine.AddPlugin(&plugins.LaravelDebugPlugin{})
-	engine.AddPlugin(&plugins.DockerAPIPlugin{})
-	engine.AddPlugin(&plugins.CookieSecPlugin{})
-	engine.AddPlugin(&plugins.SecurityTxtPlugin{})
-	engine.AddPlugin(&plugins.WebDAVPlugin{})
-	engine.AddPlugin(&plugins.EmailExtractPlugin{})
-	engine.AddPlugin(&plugins.S3BucketPlugin{})
-	engine.AddPlugin(&plugins.CloudStoragePlugin{})  // Multi-Cloud Storage Deep Probe (GCS/Azure/DO/R2)
-	engine.AddPlugin(&plugins.AIVectorDBPlugin{})    // ChromaDB/Qdrant/Milvus/Ollama unauthorized access
-	engine.AddPlugin(&plugins.SlopsquattingPlugin{}) // AI dependency hallucination / slopsquatting
-	engine.AddPlugin(&plugins.MCPExposurePlugin{})   // MCP server exposure / excessive agency
-
-	engine.AddPlugin(&plugins.ClickjackingPlugin{})
-	engine.AddPlugin(&plugins.GraphQLPlugin{})
-	engine.AddPlugin(&plugins.SwaggerPlugin{})
-	engine.AddPlugin(&plugins.HostHeaderPlugin{})
-	engine.AddPlugin(&plugins.PrometheusPlugin{})
-	engine.AddPlugin(&sstiengine.SSTIPlugin{})
-	engine.AddPlugin(&plugins.HSTSPlugin{})
-	engine.AddPlugin(&plugins.TomcatManagerPlugin{})
-	engine.AddPlugin(&plugins.SensitiveConfigPlugin{})
-	engine.AddPlugin(&plugins.PythonServerPlugin{})
-
-	engine.AddPlugin(&blindrceengine.BlindRCEPlugin{})
-	engine.AddPlugin(&plugins.XXEPlugin{})
-	engine.AddPlugin(&plugins.AdminBypassPlugin{})
-	engine.AddPlugin(&plugins.CRLFPlugin{})
-	engine.AddPlugin(&plugins.DangerousMethodsPlugin{})
-	engine.AddPlugin(&plugins.JavaDeserializationPlugin{})
-	engine.AddPlugin(&plugins.PrototypePollutionPlugin{})
-	engine.AddPlugin(&plugins.TraversalPlugin{})
-	engine.AddPlugin(&plugins.ConfigJsonPlugin{})
-
-	engine.AddPlugin(&plugins.KubeletPlugin{})
-	engine.AddPlugin(&plugins.DockerRegistryPlugin{})
-	engine.AddPlugin(&plugins.JenkinsPlugin{})
-	engine.AddPlugin(&plugins.RedisPlugin{})
-	engine.AddPlugin(&plugins.MongoPlugin{})
-	engine.AddPlugin(&plugins.ElasticPlugin{})
-	engine.AddPlugin(&plugins.MemcachedPlugin{})
-
-	engine.AddPlugin(&plugins.FTPAnonPlugin{})
-	engine.AddPlugin(&plugins.SMTPRelayPlugin{})
-	engine.AddPlugin(&plugins.APIKeyPlugin{})
-	engine.AddPlugin(&plugins.SecretHarvesterPlugin{}) // Webpack source-map + JS bundle secret harvester
-	engine.AddPlugin(&plugins.TakeoverPlugin{})
-	engine.AddPlugin(&plugins.ViewStatePlugin{})
-	engine.AddPlugin(&plugins.LaravelEnvPlugin{})
-	engine.AddPlugin(&plugins.ColdFusionPlugin{})
-	engine.AddPlugin(&plugins.GitLabPlugin{})
-	engine.AddPlugin(&plugins.NginxTraversalPlugin{})
-
-	engine.AddPlugin(&ssrfengine.SSRFMetadataPlugin{})
-	engine.AddPlugin(&jwtengine.JWTWeaknessPlugin{})
-	engine.AddPlugin(&plugins.StrutsPlugin{})
-	engine.AddPlugin(&plugins.TerraformPlugin{})
-	engine.AddPlugin(&plugins.WebSocketPlugin{})
-	engine.AddPlugin(&plugins.ShadowAPIPlugin{})
-
-	engine.AddPlugin(&plugins.RequestSmugglingPlugin{})
-	engine.AddPlugin(&plugins.RaceConditionPlugin{})
-	engine.AddPlugin(&plugins.WebCachePoisoningPlugin{})
-	engine.AddPlugin(&plugins.WCDPlugin{}) // Web Cache Deception (path/extension confusion, distinct from Web Cache Poisoning)
-	engine.AddPlugin(&plugins.FileUploadPlugin{})
-	engine.AddPlugin(&plugins.WPEnumPlugin{})
-	engine.AddPlugin(&plugins.Bypass403Plugin{})
-	engine.AddPlugin(&bflaengine.BFLABOLAPlugin{}) // BFLA/BOLA — HTTP Method Tampering + Role Escalation
-	engine.AddPlugin(&plugins.IPSpoofPlugin{})  // IP Spoof — Rate-Limit & WAF Bypass
-	engine.AddPlugin(&promptinjectionengine.PromptInjectionPlugin{})
-
-	// ── Framework-Specific Security Misconfiguration Plugins ──
-	engine.AddPlugin(&plugins.DjangoPlugin{})
-	engine.AddPlugin(&plugins.RailsPlugin{})
-	engine.AddPlugin(&plugins.AspNetCorePlugin{})
-	engine.AddPlugin(&plugins.ExpressJSPlugin{})
-	engine.AddPlugin(&plugins.NextJSPlugin{})
-	engine.AddPlugin(&plugins.NestJSPlugin{})
-	engine.AddPlugin(&plugins.FastAPIPlugin{})
-	engine.AddPlugin(&plugins.SymfonyPlugin{})
-	engine.AddPlugin(&plugins.CodeIgniterPlugin{})
-
 	// Apply User Filters
-	engine.SetFilter(selectedPluginsStr)
+	engine.SetFilter(resolvePluginFilter(selectedPluginsStr))
 
 	// Inject user-selected custom vulnerability templates (built via the
 	// "Scan Templates" page) as regular plugins. Their names are added to
