@@ -3,7 +3,6 @@ package plugins
 import (
 	"DORM/models"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 )
@@ -13,11 +12,11 @@ type RedisPlugin struct{}
 
 func (p *RedisPlugin) Name() string { return "Redis Unauthorized Access" }
 
-func (p *RedisPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *RedisPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 6379 {
 		return nil
 	}
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 2*time.Second)
+	conn, err := rc.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 2*time.Second)
 	if err != nil {
 		return nil
 	}

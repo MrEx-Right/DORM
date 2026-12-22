@@ -10,11 +10,11 @@ type DockerRegistryPlugin struct{}
 
 func (p *DockerRegistryPlugin) Name() string { return "Docker Registry Exposure" }
 
-func (p *DockerRegistryPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DockerRegistryPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/v2/_catalog"))
+	resp, err := rc.Client().Get(getURL(target, "/v2/_catalog"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

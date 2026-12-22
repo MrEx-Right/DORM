@@ -12,12 +12,12 @@ type SSRFMetadataPlugin struct{}
 
 func (p *SSRFMetadataPlugin) Name() string { return "SSRF Omni-Hunter v2 (Cloud/Gopher/OOB)" }
 
-func (p *SSRFMetadataPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SSRFMetadataPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	for _, param := range Params {

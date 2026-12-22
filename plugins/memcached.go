@@ -3,7 +3,6 @@ package plugins
 import (
 	"DORM/models"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 )
@@ -13,11 +12,11 @@ type MemcachedPlugin struct{}
 
 func (p *MemcachedPlugin) Name() string { return "Memcached Stats" }
 
-func (p *MemcachedPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *MemcachedPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 11211 {
 		return nil
 	}
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 2*time.Second)
+	conn, err := rc.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 2*time.Second)
 	if err != nil {
 		return nil
 	}

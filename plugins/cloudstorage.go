@@ -15,7 +15,7 @@ import (
 // AggressiveCloudWrite gates the anonymous PUT/write test in
 // CloudStoragePlugin. Off by default — only set true when a scan
 // explicitly opts in via the `aggressiveCloudWrite=true` query param
-// (read and wired in handlers.go, mirroring bypassers.GlobalDelayConfig).
+// (read and wired in handlers.go).
 var AggressiveCloudWrite = false
 
 // ==================================================
@@ -78,17 +78,14 @@ func discoverCloudCandidates(body string) []bucketCandidate {
 
 // anonHTTPClient sends no scan auth header but still takes the scan route
 // and persona: bucket endpoints log the source IP and User-Agent too.
-func anonHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: models.GetScanTransport(),
-	}
+func anonHTTPClient(rt http.RoundTripper) *http.Client {
+	return models.NewScanClient(rt, 10*time.Second, true)
 }
 
 // probeCloudList attempts an anonymous LIST/listing request against the
 // candidate's endpoint. Returns (confirmed, evidence snippet).
-func probeCloudList(c bucketCandidate) (bool, string) {
-	client := anonHTTPClient()
+func probeCloudList(rt http.RoundTripper, c bucketCandidate) (bool, string) {
+	client := anonHTTPClient(rt)
 	var listURL string
 	switch c.Provider {
 	case "gcs":
@@ -130,8 +127,8 @@ func probeCloudList(c bucketCandidate) (bool, string) {
 // probeCloudWrite attempts an anonymous PUT of a uniquely-named, clearly
 // labeled test object, then a best-effort DELETE cleanup. Only ever called
 // when AggressiveCloudWrite is explicitly enabled for the scan.
-func probeCloudWrite(c bucketCandidate) (writeConfirmed bool, cleanedUp bool, evidence string) {
-	client := anonHTTPClient()
+func probeCloudWrite(rt http.RoundTripper, c bucketCandidate) (writeConfirmed bool, cleanedUp bool, evidence string) {
+	client := anonHTTPClient(rt)
 
 	randBytes := make([]byte, 8)
 	_, _ = rand.Read(randBytes)
@@ -170,12 +167,12 @@ func probeCloudWrite(c bucketCandidate) (writeConfirmed bool, cleanedUp bool, ev
 	return true, cleanedUp, evidence
 }
 
-func (p *CloudStoragePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CloudStoragePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	resp, err := client.Get(getURL(target, "/"))
 	if err != nil {
 		return nil
@@ -197,12 +194,12 @@ func (p *CloudStoragePlugin) Run(target models.ScanTarget) *models.Vulnerability
 	}
 
 	for _, c := range candidates {
-		listOK, listEvidence := probeCloudList(c)
+		listOK, listEvidence := probeCloudList(rc.AnonTransport(), c)
 
 		var writeOK, cleaned bool
 		var writeEvidence string
 		if AggressiveCloudWrite {
-			writeOK, cleaned, writeEvidence = probeCloudWrite(c)
+			writeOK, cleaned, writeEvidence = probeCloudWrite(rc.AnonTransport(), c)
 		}
 
 		if !listOK && !writeOK {

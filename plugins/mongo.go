@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"strings"
 	"time"
 )
@@ -20,7 +19,7 @@ type MongoPlugin struct{}
 
 func (p *MongoPlugin) Name() string { return "MongoDB Unauthorized Access (Wire Inspector v2)" }
 
-func (p *MongoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *MongoPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 27017 && target.Port != 27018 {
 		return nil
 	}
@@ -28,7 +27,7 @@ func (p *MongoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	addr := fmt.Sprintf("%s:%d", target.IP, target.Port)
 
 	// ── Phase 1: isMaster — Is the service MongoDB? ───────────────────────────
-	isMasterResp, err := mongoQuery(addr, "admin.$cmd", bsonIsMaster())
+	isMasterResp, err := mongoQuery(rc, addr, "admin.$cmd", bsonIsMaster())
 	if err != nil {
 		return nil
 	}
@@ -38,7 +37,7 @@ func (p *MongoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	}
 
 	// ── Phase 2: listDatabases — Is authentication required? ───────────────────
-	listDBResp, err := mongoQuery(addr, "admin.$cmd", bsonListDatabases())
+	listDBResp, err := mongoQuery(rc, addr, "admin.$cmd", bsonListDatabases())
 
 	if err == nil && strings.Contains(listDBResp, "databases") {
 		// Database list retrieved without authentication → CRITICAL
@@ -63,7 +62,7 @@ func (p *MongoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	}
 
 	// ── Phase 3: buildInfo — Version detection ────────────────────────────
-	buildResp, err := mongoQuery(addr, "admin.$cmd", bsonBuildInfo())
+	buildResp, err := mongoQuery(rc, addr, "admin.$cmd", bsonBuildInfo())
 
 	mongoVersion := "(unknown)"
 	if err == nil {
@@ -107,8 +106,8 @@ func (p *MongoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 // ==================================================
 
 // mongoQuery: Sends BSON document to the given collection, returns the response.
-func mongoQuery(addr, collection string, bsonDoc []byte) (string, error) {
-	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+func mongoQuery(rc *models.RunContext, addr, collection string, bsonDoc []byte) (string, error) {
+	conn, err := rc.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
 		return "", err
 	}

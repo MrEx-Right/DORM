@@ -10,12 +10,12 @@ type KubeletPlugin struct{}
 
 func (p *KubeletPlugin) Name() string { return "Kubernetes Kubelet API" }
 
-func (p *KubeletPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *KubeletPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 
 	if target.Port != 10250 {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/pods"))
+	resp, err := rc.Client().Get(getURL(target, "/pods"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

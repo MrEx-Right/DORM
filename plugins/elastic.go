@@ -10,11 +10,11 @@ type ElasticPlugin struct{}
 
 func (p *ElasticPlugin) Name() string { return "Elasticsearch Disclosure" }
 
-func (p *ElasticPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *ElasticPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 9200 {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/_cat/indices?v"))
+	resp, err := rc.Client().Get(getURL(target, "/_cat/indices?v"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 		buf := make([]byte, 1024)

@@ -11,11 +11,11 @@ type S3BucketPlugin struct{}
 
 func (p *S3BucketPlugin) Name() string { return "S3 Bucket Detection" }
 
-func (p *S3BucketPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *S3BucketPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, ""))
+	resp, err := rc.Client().Get(getURL(target, ""))
 	if err != nil {
 		return nil
 	}

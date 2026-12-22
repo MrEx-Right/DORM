@@ -3,7 +3,6 @@ package plugins
 import (
 	"DORM/models"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 )
@@ -13,11 +12,11 @@ type FTPAnonPlugin struct{}
 
 func (p *FTPAnonPlugin) Name() string { return "Anonymous FTP" }
 
-func (p *FTPAnonPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *FTPAnonPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 21 {
 		return nil
 	}
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 3*time.Second)
+	conn, err := rc.DialTimeout("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 3*time.Second)
 	if err != nil {
 		return nil
 	}
