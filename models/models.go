@@ -48,11 +48,13 @@ type Vulnerability struct {
 	Status      string
 }
 
-// ScannerPlugin is one check. While plugins move to
-// Run(rc *RunContext, target ScanTarget), the engine also runs those that
-// still have Run(target ScanTarget).
+// ScannerPlugin is one check. Run gets the engine's RunContext for this run:
+// its HTTP client and policy come from there (rc.Client(), not GetClient()),
+// so an abandoned run's requests can be refused on their own. rc may be nil
+// outside the engine.
 type ScannerPlugin interface {
 	Name() string
+	Run(rc *RunContext, target ScanTarget) *Vulnerability
 }
 
 // Function pointer to avoid circular dependencies when plugins need the HTTP client.

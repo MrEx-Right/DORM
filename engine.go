@@ -150,22 +150,6 @@ func (e *Engine) Start() {
 	wg.Wait()
 }
 
-// runPlugin calls p with the run's context, or without it for a plugin that
-// has not moved to Run(rc, target) yet.
-func runPlugin(p models.ScannerPlugin, rc *models.RunContext, t models.ScanTarget) *models.Vulnerability {
-	switch p := p.(type) {
-	case interface {
-		Run(*models.RunContext, models.ScanTarget) *models.Vulnerability
-	}:
-		return p.Run(rc, t)
-	case interface {
-		Run(models.ScanTarget) *models.Vulnerability
-	}:
-		return p.Run(t)
-	}
-	return nil
-}
-
 // runJob runs one plugin on one target. false = the scan was stopped.
 func (e *Engine) runJob(j job) bool {
 	p := &e.plugins[j.p]
@@ -216,7 +200,7 @@ func (e *Engine) runJob(j job) bool {
 				resultCh <- nil
 			}
 		}()
-		resultCh <- runPlugin(p, rc, t)
+		resultCh <- p.Run(rc, t)
 	}(p.plugin, target)
 
 	select {

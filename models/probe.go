@@ -8,21 +8,6 @@ import (
 	"strings"
 )
 
-// NoRedirectClient returns a private copy of the scan client that does not
-// follow redirects. For "is this endpoint reachable / does this method work"
-// checks a 3xx means "not this endpoint": following it turns PUT/DELETE into a
-// GET (Go rewrites the method on 301/302/303) and lands on whatever page the
-// redirect ends at, usually a 200 home page. The shared client is untouched.
-func NoRedirectClient() *http.Client {
-	base := GetClient()
-	return &http.Client{
-		Transport:     base.Transport,
-		Jar:           base.Jar,
-		Timeout:       base.Timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
 // RandomToken returns a short random hex string for probe paths and markers.
 func RandomToken() string {
 	b := make([]byte, 6)

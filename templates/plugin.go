@@ -12,15 +12,15 @@ import (
 // DynamicPlugin adapts a user-saved ScanTemplate into a models.ScannerPlugin
 // so the existing Engine can run it exactly like any built-in plugin — same
 // worker pool, timeout, panic recovery and AllowedPlugins gating. It also
-// inherits the active scan's auth header, proxy and jitter settings for
-// free, since those live in the shared client returned by models.GetClient().
+// inherits the run's auth header, proxy, delay and User-Agent for free,
+// since those live in the client the engine hands it (rc.Client()).
 type DynamicPlugin struct {
 	Template ScanTemplate
 }
 
 func (d *DynamicPlugin) Name() string { return d.Template.Name }
 
-func (d *DynamicPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (d *DynamicPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
@@ -33,7 +33,7 @@ func (d *DynamicPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	// whole request errors out and the template silently never matches.
 	// Reuses the shared client's Transport (so proxy/auth/UA rotation still
 	// apply) but stops at the first response instead of chasing Location.
-	sharedClient := models.GetClient()
+	sharedClient := rc.Client()
 	client := &http.Client{
 		Transport: sharedClient.Transport,
 		Timeout:   sharedClient.Timeout,
