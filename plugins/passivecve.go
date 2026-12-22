@@ -10,7 +10,7 @@ type PassiveCVEPlugin struct{}
 
 func (p *PassiveCVEPlugin) Name() string { return "Offline CVE Radar (Precision Mode)" }
 
-func (p *PassiveCVEPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PassiveCVEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}

@@ -56,12 +56,12 @@ func maskKey(k string) string {
 	return k[:6] + "..." + k[len(k)-4:]
 }
 
-func (p *APIKeyPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *APIKeyPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	resp, err := models.GetClient().Get(getURL(target, "/"))
+	resp, err := rc.Client().Get(getURL(target, "/"))
 	if err != nil {
 		return nil
 	}

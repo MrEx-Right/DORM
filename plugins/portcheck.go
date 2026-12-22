@@ -13,9 +13,9 @@ type PortCheckPlugin struct{}
 
 func (p *PortCheckPlugin) Name() string { return "Open Port Detection" }
 
-func (p *PortCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PortCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	address := net.JoinHostPort(target.IP, strconv.Itoa(target.Port))
-	conn, err := net.DialTimeout("tcp", address, 3*time.Second)
+	conn, err := rc.DialTimeout("tcp", address, 3*time.Second)
 	if err != nil {
 		return nil
 	}

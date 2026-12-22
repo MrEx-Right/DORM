@@ -11,11 +11,11 @@ type SecurityTxtPlugin struct{}
 
 func (p *SecurityTxtPlugin) Name() string { return "Security.txt File" }
 
-func (p *SecurityTxtPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SecurityTxtPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/.well-known/security.txt"))
+	resp, err := rc.Client().Get(getURL(target, "/.well-known/security.txt"))
 	if err != nil {
 		return nil
 	}

@@ -167,7 +167,7 @@ func resolveJSURL(target models.ScanTarget, raw string) string {
 	return getURL(target, "/"+raw)
 }
 
-func (p *SecretHarvesterPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SecretHarvesterPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -184,7 +184,7 @@ func (p *SecretHarvesterPlugin) Run(target models.ScanTarget) *models.Vulnerabil
 	if len(jsURLs) == 0 {
 		// Fallback: no sitemap data (pre-scan timeout / non-HTML target) —
 		// do a minimal discovery pass ourselves.
-		resp, err := models.GetClient().Get(getURL(target, "/"))
+		resp, err := rc.Client().Get(getURL(target, "/"))
 		if err == nil {
 			body := readBody(resp, 65536)
 			for _, m := range scriptSrcRe.FindAllStringSubmatch(body, -1) {
@@ -219,7 +219,7 @@ func (p *SecretHarvesterPlugin) Run(target models.ScanTarget) *models.Vulnerabil
 	foundKnownSecret, foundAssignment := false, false
 
 	for _, jsURL := range jsURLs {
-		resp, err := models.GetClient().Get(jsURL)
+		resp, err := rc.Client().Get(jsURL)
 		if err != nil {
 			continue
 		}
@@ -235,7 +235,7 @@ func (p *SecretHarvesterPlugin) Run(target models.ScanTarget) *models.Vulnerabil
 			mapURL = resolveJSURL(target, m[1])
 		}
 
-		mapResp, err := models.GetClient().Get(mapURL)
+		mapResp, err := rc.Client().Get(mapURL)
 		if err != nil {
 			continue
 		}

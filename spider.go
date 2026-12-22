@@ -19,7 +19,7 @@ func (p *SpiderPlugin) Name() string { return "Web Spider (Crawler)" }
 // Run is now an orchestrator: it calls the sitemapper engine to build a full site map,
 // which is persisted to SharedData for all downstream injection plugins to consume.
 // If sitemapper already ran (pre-scan in handleScan), it just reads the cached result.
-func (p *SpiderPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SpiderPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !plugins.IsWebPort(target.Port) {
 		return nil
 	}

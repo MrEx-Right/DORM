@@ -10,11 +10,11 @@ type PythonServerPlugin struct{}
 
 func (p *PythonServerPlugin) Name() string { return "Open Directory Listing" }
 
-func (p *PythonServerPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PythonServerPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/"))
+	resp, err := rc.Client().Get(getURL(target, "/"))
 	if err != nil {
 		return nil
 	}

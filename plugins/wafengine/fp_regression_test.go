@@ -57,7 +57,7 @@ var cloudFrontHeaders = map[string]string{
 func TestWAF_CloudFrontCDNIsNotAWAF(t *testing.T) {
 	useDirectClient(t, "AWS CloudFront") // the old DeepScan answer for "Via: cloudfront"
 	serveOn(t, "127.0.0.51:8000", cdnSite(cloudFrontHeaders))
-	if v := (&WAFDetectorPlugin{}).Run(models.ScanTarget{IP: "127.0.0.51", Port: 8000}); v != nil {
+	if v := (&WAFDetectorPlugin{}).Run(nil, models.ScanTarget{IP: "127.0.0.51", Port: 8000}); v != nil {
 		t.Fatalf("CloudFront CDN headers are not a WAF: %s", v.Name)
 	}
 }
@@ -65,7 +65,7 @@ func TestWAF_CloudFrontCDNIsNotAWAF(t *testing.T) {
 func TestWAF_FastlyCDNIsNotAWAF(t *testing.T) {
 	useDirectClient(t, "")
 	serveOn(t, "127.0.0.52:8000", cdnSite(map[string]string{"X-Served-By": "cache-fra-123", "X-Fastly-Request-ID": "abc"}))
-	if v := (&WAFDetectorPlugin{}).Run(models.ScanTarget{IP: "127.0.0.52", Port: 8000}); v != nil {
+	if v := (&WAFDetectorPlugin{}).Run(nil, models.ScanTarget{IP: "127.0.0.52", Port: 8000}); v != nil {
 		t.Fatalf("Fastly CDN headers are not a WAF: %s", v.Name)
 	}
 }
@@ -77,7 +77,7 @@ func TestWAF_AWSWAFBehindCloudFrontIsDetected(t *testing.T) {
 		h[k] = v
 	}
 	serveOn(t, "127.0.0.53:8000", cdnSite(h))
-	v := (&WAFDetectorPlugin{}).Run(models.ScanTarget{IP: "127.0.0.53", Port: 8000})
+	v := (&WAFDetectorPlugin{}).Run(nil, models.ScanTarget{IP: "127.0.0.53", Port: 8000})
 	if v == nil || v.Name != "WAF Detected: AWS WAF" {
 		t.Fatalf("want AWS WAF, got %+v", v)
 	}
@@ -86,7 +86,7 @@ func TestWAF_AWSWAFBehindCloudFrontIsDetected(t *testing.T) {
 func TestWAF_CloudflareStillDetected(t *testing.T) {
 	useDirectClient(t, "")
 	serveOn(t, "127.0.0.54:8000", cdnSite(map[string]string{"Server": "cloudflare", "CF-RAY": "8a1b2c3d4e5f-FRA"}))
-	v := (&WAFDetectorPlugin{}).Run(models.ScanTarget{IP: "127.0.0.54", Port: 8000})
+	v := (&WAFDetectorPlugin{}).Run(nil, models.ScanTarget{IP: "127.0.0.54", Port: 8000})
 	if v == nil || v.Name != "WAF Detected: Cloudflare" {
 		t.Fatalf("want Cloudflare, got %+v", v)
 	}

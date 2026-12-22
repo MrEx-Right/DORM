@@ -10,7 +10,7 @@ type CMSTestPlugin struct{}
 
 func (p *CMSTestPlugin) Name() string { return "CMS & Technology Analysis" }
 
-func (p *CMSTestPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CMSTestPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}

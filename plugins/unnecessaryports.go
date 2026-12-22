@@ -12,7 +12,7 @@ type UnnecessaryPortsPlugin struct{}
 
 func (p *UnnecessaryPortsPlugin) Name() string { return "Unnecessary Port Warning" }
 
-func (p *UnnecessaryPortsPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *UnnecessaryPortsPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	port := target.Port
 
 	// 1. Legacy/cleartext protocol ports — INFO level.
@@ -137,7 +137,7 @@ func (p *UnnecessaryPortsPlugin) Run(target models.ScanTarget) *models.Vulnerabi
 	}
 
 	if altWebPorts[port] {
-		client := models.GetClient()
+		client := rc.Client()
 
 		scheme := "http"
 		if port == 443 || port == 8443 || port == 8081 {

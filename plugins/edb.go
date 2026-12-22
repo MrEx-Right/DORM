@@ -13,19 +13,19 @@ type EDBPlugin struct{}
 
 func (p *EDBPlugin) Name() string { return "Exploit-DB Scanner" }
 
-func (p *EDBPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *EDBPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 
 	portStr := strconv.Itoa(target.Port)
 	address := net.JoinHostPort(target.IP, portStr)
 
-	conn, err := net.DialTimeout("tcp", address, 2*time.Second)
+	conn, err := rc.DialTimeout("tcp", address, 2*time.Second)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = conn.Close() }()
 
 	if target.Port == 80 || target.Port == 443 || target.Port == 8080 {
-		_, _ = fmt.Fprintf(conn, "HEAD / HTTP/1.0\r\nUser-Agent: %s\r\n\r\n", models.GetScanUserAgent())
+		_, _ = fmt.Fprintf(conn, "HEAD / HTTP/1.0\r\nUser-Agent: %s\r\n\r\n", rc.UserAgent())
 	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))

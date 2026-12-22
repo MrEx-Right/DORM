@@ -11,11 +11,11 @@ type EmailExtractPlugin struct{}
 
 func (p *EmailExtractPlugin) Name() string { return "Email Disclosure" }
 
-func (p *EmailExtractPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *EmailExtractPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, ""))
+	resp, err := rc.Client().Get(getURL(target, ""))
 	if err != nil {
 		return nil
 	}

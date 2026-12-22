@@ -10,13 +10,13 @@ type PHPInfoPlugin struct{}
 
 func (p *PHPInfoPlugin) Name() string { return "PHP Info Check" }
 
-func (p *PHPInfoPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PHPInfoPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 	files := []string{"/phpinfo.php", "/info.php"}
 	for _, f := range files {
-		resp, err := models.GetClient().Get(getURL(target, f))
+		resp, err := rc.Client().Get(getURL(target, f))
 		if err != nil {
 			continue
 		}

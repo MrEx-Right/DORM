@@ -12,7 +12,7 @@ type TLSCheckPlugin struct{}
 
 func (p *TLSCheckPlugin) Name() string { return "Weak SSL/TLS Protocols" }
 
-func (p *TLSCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TLSCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port != 443 && target.Port != 8443 {
 		return nil
 	}
@@ -23,7 +23,7 @@ func (p *TLSCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 		MaxVersion:         tls.VersionTLS11,
 	}
 
-	conn, err := tls.Dial("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), conf)
+	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 0, conf)
 	if err == nil {
 		defer func() { _ = conn.Close() }()
 		state := conn.ConnectionState()
@@ -38,7 +38,7 @@ func (p *TLSCheckPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 		if ver != "" {
 			// Verify connection is truly established by sending an HTTP request and reading application data
 			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-			req := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: %s\r\n\r\n", target.IP, models.GetScanUserAgent())
+			req := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: %s\r\n\r\n", target.IP, rc.UserAgent())
 			_, writeErr := conn.Write([]byte(req))
 			if writeErr == nil {
 				buf := make([]byte, 1)

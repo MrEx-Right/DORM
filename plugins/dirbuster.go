@@ -58,7 +58,7 @@ var volatileRe = regexp.MustCompile(`[0-9a-fA-F-]{8,}|[0-9]+`)
 // "listing directory", Python "Directory listing for").
 var directoryListingRe = regexp.MustCompile(`(?i)<title>\s*(index of /|listing directory /|directory listing for /)`)
 
-func (p *DirBusterPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DirBusterPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -132,7 +132,7 @@ fileLoop:
 	calibPath := fmt.Sprintf("/dorm-calibration-%d-nonexistent", time.Now().UnixNano())
 	calibPath2 := calibPath + "-with-a-longer-tail"
 	calibLen := func(path string) (int, bool) {
-		resp, err := models.GetClient().Get(getURL(target, path))
+		resp, err := rc.Client().Get(getURL(target, path))
 		if err != nil {
 			return 0, false
 		}
@@ -159,7 +159,7 @@ fileLoop:
 	// (/index.html, or /index.php redirecting to the same login as "/") is
 	// the home page under another name, not a discovery.
 	homePage := ""
-	if homeResp, err := models.GetClient().Get(getURL(target, "/")); err == nil {
+	if homeResp, err := rc.Client().Get(getURL(target, "/")); err == nil {
 		home, readErr := io.ReadAll(io.LimitReader(homeResp.Body, 65536))
 		_ = homeResp.Body.Close()
 		if readErr == nil && homeResp.StatusCode == 200 {
@@ -177,7 +177,7 @@ fileLoop:
 	probe := func(word string) {
 		req, _ := http.NewRequest("GET", getURL(target, word), nil)
 
-		resp, err := models.GetClient().Do(req)
+		resp, err := rc.Client().Do(req)
 		if err != nil {
 			return
 		}

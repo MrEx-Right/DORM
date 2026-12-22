@@ -16,12 +16,12 @@ type WAFDetectorPlugin struct{}
 
 func (p *WAFDetectorPlugin) Name() string { return "WAF Detection" }
 
-func (p *WAFDetectorPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WAFDetectorPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	// ================================================================

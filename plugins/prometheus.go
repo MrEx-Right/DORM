@@ -10,11 +10,11 @@ type PrometheusPlugin struct{}
 
 func (p *PrometheusPlugin) Name() string { return "Prometheus Metrics Exposure" }
 
-func (p *PrometheusPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PrometheusPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	resp, err := models.GetClient().Get(getURL(target, "/metrics"))
+	resp, err := rc.Client().Get(getURL(target, "/metrics"))
 	if err != nil {
 		return nil
 	}

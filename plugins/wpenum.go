@@ -20,12 +20,12 @@ var wpReadmeRe = regexp.MustCompile(`(?mi)^===.+===\s*$|^(Stable tag|Contributor
 
 func (p *WPEnumPlugin) Name() string { return "WordPress Enumeration & CVE Radar" }
 
-func (p *WPEnumPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WPEnumPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	resp, err := client.Get(baseURL + "/wp-login.php")
