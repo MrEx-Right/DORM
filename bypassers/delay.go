@@ -17,19 +17,26 @@ var GlobalDelayConfig = DelayConfig{
 	JitterMs:    0,
 }
 
-
-// Sleep executes a pause based on the GlobalDelayConfig.
-// It applies a base delay plus a random jitter to simulate human/random traffic.
+// Sleep pauses for the GlobalDelayConfig.
 func Sleep() {
-	if GlobalDelayConfig.BaseDelayMs <= 0 {
-		return
-	}
+	time.Sleep(Delay(GlobalDelayConfig.BaseDelayMs, GlobalDelayConfig.JitterMs))
+}
 
-	delay := GlobalDelayConfig.BaseDelayMs
-	if GlobalDelayConfig.JitterMs > 0 {
-		// Random value between 0 and JitterMs
-		jitter := rand.Intn(GlobalDelayConfig.JitterMs + 1)
-		
+// Delay returns one request's throttle pause: baseMs plus or minus a random
+// jitter of up to jitterMs (never below zero), to look like human/random
+// traffic. Zero when baseMs <= 0.
+//
+// The settings come from the scan's policy (WAF Bypass page) carried by the
+// request's client, not from a global.
+func Delay(baseMs, jitterMs int) time.Duration {
+	if baseMs <= 0 {
+		return 0
+	}
+	delay := baseMs
+	if jitterMs > 0 {
+		// Random value between 0 and jitterMs
+		jitter := rand.Intn(jitterMs + 1)
+
 		// Randomly add or subtract the jitter (while ensuring we don't go below 0)
 		if rand.Intn(2) == 0 {
 			delay += jitter
@@ -40,6 +47,5 @@ func Sleep() {
 			}
 		}
 	}
-
-	time.Sleep(time.Duration(delay) * time.Millisecond)
+	return time.Duration(delay) * time.Millisecond
 }
