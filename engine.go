@@ -3,6 +3,7 @@ package main
 import (
 	"DORM/models"
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -23,6 +24,7 @@ type Engine struct {
 	Results        []models.Vulnerability
 	mu             sync.Mutex
 	OnFind         func(v *models.Vulnerability)
+	OnTimeout      func(t PluginTimeout) // a run stopped at its time limit (nil = none)
 	AllowedPlugins map[string]bool
 	Ctx            context.Context
 	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
@@ -35,6 +37,15 @@ type Engine struct {
 // enginePlugin is one plugin the engine runs on every target.
 type enginePlugin struct {
 	plugin models.ScannerPlugin
+}
+
+// PluginTimeout is one plugin run the engine stopped at its time limit:
+// whatever that run would have found is lost, and the scan says so instead
+// of passing as clean.
+type PluginTimeout struct {
+	Plugin string `json:"plugin"`
+	Target string `json:"target"` // ip:port
+	Limit  int    `json:"limit"`  // seconds
 }
 
 // firstSighting reports whether v is new for this scan. A CDN answers on
@@ -219,6 +230,9 @@ func (e *Engine) runJob(j job) bool {
 		// requests and dials are refused from now on.
 		abandon()
 		log.Printf("[!] plugin %q timed out on %s:%d after %s — abandoned", p.plugin.Name(), target.IP, target.Port, limit)
+		if e.OnTimeout != nil {
+			e.OnTimeout(PluginTimeout{Plugin: p.plugin.Name(), Target: fmt.Sprintf("%s:%d", target.IP, target.Port), Limit: int(limit / time.Second)})
+		}
 	case <-e.Ctx.Done():
 		abandon()
 		return false

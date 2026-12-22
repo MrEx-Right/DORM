@@ -30,6 +30,7 @@ type ScanRecord struct {
 	Vulnerabilities []*models.Vulnerability `json:"vulnerabilities"`
 	TotalVulns      int                     `json:"total_vulns"`
 	SeverityStats   map[string]int          `json:"severity_stats"`
+	Timeouts        []PluginTimeout         `json:"timeouts,omitempty"` // plugin runs stopped at their time limit
 }
 
 type DBScanRecord struct {
@@ -41,6 +42,7 @@ type DBScanRecord struct {
 	TotalVulns      int
 	SeverityStats   []byte
 	Vulnerabilities []byte
+	Timeouts        []byte
 	CreatedAt       time.Time `gorm:"index"`
 }
 
@@ -102,6 +104,10 @@ func (r *DBScanRecord) toAppModel() ScanRecord {
 	if len(r.Vulnerabilities) > 0 {
 		_ = json.Unmarshal(r.Vulnerabilities, &vulns)
 	}
+	var timeouts []PluginTimeout
+	if len(r.Timeouts) > 0 {
+		_ = json.Unmarshal(r.Timeouts, &timeouts)
+	}
 	if len(r.SeverityStats) > 0 {
 		_ = json.Unmarshal(r.SeverityStats, &stats)
 	}
@@ -122,12 +128,17 @@ func (r *DBScanRecord) toAppModel() ScanRecord {
 		TotalVulns:      r.TotalVulns,
 		Vulnerabilities: vulns,
 		SeverityStats:   stats,
+		Timeouts:        timeouts,
 	}
 }
 
 func fromAppModel(app ScanRecord) DBScanRecord {
 	vulnsJSON, _ := json.Marshal(app.Vulnerabilities)
 	statsJSON, _ := json.Marshal(app.SeverityStats)
+	var timeoutsJSON []byte
+	if len(app.Timeouts) > 0 {
+		timeoutsJSON, _ = json.Marshal(app.Timeouts)
+	}
 
 	return DBScanRecord{
 		ID:              app.ID,
@@ -138,6 +149,7 @@ func fromAppModel(app ScanRecord) DBScanRecord {
 		TotalVulns:      app.TotalVulns,
 		SeverityStats:   statsJSON,
 		Vulnerabilities: vulnsJSON,
+		Timeouts:        timeoutsJSON,
 		CreatedAt:       app.StartTime,
 	}
 }

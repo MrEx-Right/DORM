@@ -92,6 +92,7 @@ function viewScan(id) {
     // Populate UI
     document.getElementById('detailTarget').innerText = rec.target;
     document.getElementById('detailDate').innerText = new Date(rec.start_time).toLocaleString();
+    document.getElementById('detailTimeouts').innerHTML = buildTimeoutNoticeHTML(rec.timeouts);
     document.getElementById('detailTableBody').innerHTML = '';
 
     let detailVulnCount = 0;

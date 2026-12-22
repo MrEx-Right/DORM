@@ -362,6 +362,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	sendSSE(fmt.Sprintf(`{"Status": "STARTED", "ScanID": "%s"}`, record.ID))
 
 	var foundVulns []*models.Vulnerability
+	var timeouts []PluginTimeout
 	var muVulns sync.Mutex
 	// --- STORAGE INTEGRATION END ---
 
@@ -412,6 +413,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		muVulns.Lock()
 		record.Vulnerabilities = foundVulns
 		record.TotalVulns = len(foundVulns)
+		record.Timeouts = timeouts
 		muVulns.Unlock()
 
 		stats := make(map[string]int)
@@ -664,6 +666,19 @@ WaitLoop:
 	}
 
 	// Capture and Stream Findings
+	// A plugin run stopped at its time limit: streamed and kept with the
+	// record, so a scan that lost findings does not pass as clean.
+	engine.OnTimeout = func(t PluginTimeout) {
+		data, _ := json.Marshal(struct {
+			Status string `json:"Status"`
+			PluginTimeout
+		}{"TIMEOUT", t})
+		sendSSE(string(data))
+		muVulns.Lock()
+		timeouts = append(timeouts, t)
+		muVulns.Unlock()
+	}
+
 	engine.OnFind = func(v *models.Vulnerability) {
 		// 1. Send to Frontend via SSE
 		data, _ := json.Marshal(v)

@@ -55,6 +55,8 @@ function startScan() {
 
     document.getElementById('tableBody').innerHTML = '';
     vulnCount = 0; scanResults = [];
+    liveTimeouts = [];
+    document.getElementById('liveTimeouts').innerHTML = '';
     vulnChart.data.datasets[0].data = [0, 0, 0, 0, 0];
     vulnChart.update();
     liveTargetFilter = 'ALL';
@@ -128,6 +130,18 @@ function startScan() {
                 clearInterval(sitemapPollInterval);
                 sitemapPollInterval = null;
             }
+            return;
+        }
+
+        // A plugin run stopped at its time limit: its findings are lost.
+        if (data.Status === "TIMEOUT") {
+            liveTimeouts.push({ plugin: data.plugin, target: data.target, limit: data.limit });
+            if (liveTimeouts.length === 1) {
+                showToast(`${data.plugin} hit its ${data.limit || 150}-second limit on ${data.target} and was stopped: its findings are lost.`, 'warn', 8000);
+            }
+            queueRedraw('live-timeouts', () => {
+                document.getElementById('liveTimeouts').innerHTML = buildTimeoutNoticeHTML(liveTimeouts);
+            });
             return;
         }
 

@@ -2266,6 +2266,12 @@
             .tm-action-row { grid-template-columns: 70px 1fr; }
             .tm-action-row > :last-child { grid-column: 1 / -1; }
         }
+        .timeout-notice { background: var(--warning-subtle-bg); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-lg);
+            padding: 12px 16px; margin: 0 0 18px; color: #FDE68A; font-size: 13px; }
+        .timeout-notice-head { font-weight: 700; display: flex; gap: 8px; align-items: center; }
+        .timeout-notice ul { margin: 8px 0 6px; padding-left: 22px; color: #E5E7EB; }
+        .timeout-notice-hint { color: var(--text-dim); font-size: 12px; }
+        .timeout-notice-dim { color: var(--text-tertiary); }
     </style>
 </head>
 
@@ -2419,6 +2425,8 @@
                         </div>
                     </div>
                 </div>
+
+                <div id="liveTimeouts"></div>
 
                 <div class="chart-container"><canvas id="vulnChart"></canvas></div>
 
@@ -2725,6 +2733,8 @@
                         </div>
                     </div>
                 </div>
+
+                <div id="detailTimeouts"></div>
 
                 <div class="chart-container"><canvas id="detailVulnChart"></canvas></div>
 

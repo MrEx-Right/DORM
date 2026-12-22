@@ -42,6 +42,27 @@ async function apiJSON(url, opts) {
     return (await apiFetch(url, opts)).json();
 }
 
+// --- PLUGIN TIME LIMIT ---
+// A plugin run the engine abandons at its time limit loses everything it
+// would have found. Without saying so, such a scan just looks empty.
+// timeouts: [{plugin, target, limit}]
+function buildTimeoutNoticeHTML(timeouts) {
+    if (!timeouts || !timeouts.length) return '';
+    const byPlugin = new Map();
+    for (const t of timeouts) {
+        if (!byPlugin.has(t.plugin)) byPlugin.set(t.plugin, []);
+        byPlugin.get(t.plugin).push(t.target);
+    }
+    const rows = [...byPlugin].map(([name, targets]) =>
+        `<li><b>${escapeHtml(name)}</b> <span class="timeout-notice-dim">on ${escapeHtml(targets.join(', '))}</span></li>`).join('');
+    return `<div class="timeout-notice" role="status">
+        <div class="timeout-notice-head"><i class="fas fa-hourglass-end"></i>
+            ${timeouts.length} plugin run${timeouts.length > 1 ? 's' : ''} hit ${timeoutLimitText(timeouts)} and ${timeouts.length > 1 ? 'were' : 'was'} stopped: their findings are lost</div>
+        <ul>${rows}</ul>
+        <div class="timeout-notice-hint">Usually a WAF Bypass delay in front of a heavy engine, or a slow target. Shorten the delay, or raise the time limit on the Settings page.</div>
+    </div>`;
+}
+
 // --- TOASTS ---
 // Non-blocking replacement for alert(): self-contained (no CSS dependency in
 // dashboard.html), uses textContent so message text is never parsed as HTML.
@@ -171,4 +192,11 @@ function toggleDetail(detailId, parentId) {
         row.style.display = 'table-row';
         parent.classList.add('open');
     }
+}
+
+// The limit(s) the stopped plugin runs hit; records from before the limit was a
+// setting carry none and hit 150 seconds.
+function timeoutLimitText(timeouts) {
+    const limits = [...new Set(timeouts.map(t => t.limit || 150))].sort((a, b) => a - b);
+    return limits.length === 1 ? `the ${limits[0]}-second limit` : `their time limits (${limits.join(', ')} s)`;
 }

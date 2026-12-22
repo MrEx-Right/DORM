@@ -1,5 +1,6 @@
 // --- GLOBAL VARIABLES ---
 let timerInterval, timerSeconds = 0, vulnCount = 0, scanResults = [];
+let liveTimeouts = []; // plugin runs stopped at their time limit in the running scan
 let scanEventSource = null; // <--- MADE GLOBAL (To enable stopping)
 window.allScanRecords = []; // Store history records for viewing
 let detailResults = []; // Store results for the detail view
