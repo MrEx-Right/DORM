@@ -92,16 +92,16 @@ func init() {
 
 // sciClient rides the scan route and Traffic Morph persona (which also sets
 // the User-Agent), so SCI lookups leave the same way scan traffic does.
-var sciClient = &http.Client{
-	Timeout:   15 * time.Second,
-	Transport: models.GetScanTransport(),
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+var sciClient = func() *http.Client {
+	c := models.NewScanClient(models.GetScanTransport(), 15*time.Second, true)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return http.ErrUseLastResponse
 		}
 		return nil
-	},
-}
+	}
+	return c
+}()
 
 // ─── Core Analysis ────────────────────────────────────────────────────────────
 

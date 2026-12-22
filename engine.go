@@ -19,14 +19,22 @@ var (
 
 type Engine struct {
 	Targets        []models.ScanTarget
-	Plugins        []models.ScannerPlugin
 	Concurrency    int
 	Results        []models.Vulnerability
 	mu             sync.Mutex
 	OnFind         func(v *models.Vulnerability)
 	AllowedPlugins map[string]bool
 	Ctx            context.Context
+	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
+	Policy         models.Policy   // the scan's WAF Bypass settings
+	Accounts       [2]string       // test accounts for the cross-user checks (rc.Account)
+	plugins        []enginePlugin  // in queue order
 	seen           map[string]bool // host + name + description of reported findings
+}
+
+// enginePlugin is one plugin the engine runs on every target.
+type enginePlugin struct {
+	plugin models.ScannerPlugin
 }
 
 // firstSighting reports whether v is new for this scan. A CDN answers on
@@ -48,15 +56,15 @@ func (e *Engine) firstSighting(v *models.Vulnerability) bool {
 func NewEngine(concurrency int) *Engine {
 	return &Engine{
 		Concurrency:    concurrency,
-		Plugins:        []models.ScannerPlugin{},
 		Results:        []models.Vulnerability{},
 		AllowedPlugins: make(map[string]bool),
 		seen:           make(map[string]bool),
 	}
 }
 
+// AddPlugin queues p on every target.
 func (e *Engine) AddPlugin(p models.ScannerPlugin) {
-	e.Plugins = append(e.Plugins, p)
+	e.plugins = append(e.plugins, enginePlugin{plugin: p})
 }
 
 func (e *Engine) AddTarget(ip string, port int) {
@@ -73,9 +81,9 @@ func (e *Engine) SetFilter(pluginNames string) {
 	}
 }
 
-// pluginTimeout bounds how long a worker waits on a single plugin.Run call
-// before moving on. ScannerPlugin.Run takes no context, so a timed-out call
-// cannot be killed — its goroutine is left to finish/return on its own.
+// pluginTimeout bounds how long a worker waits on a single plugin.Run call.
+// A timed-out run is abandoned: its
+// context is cancelled and its route refuses further requests and dials.
 //
 // Was 45s. Several multi-phase engines (SQLi Omni-SQLi, LFI) walk a fixed
 // endpoint x param x payload grid that runs to several thousand real HTTP
@@ -87,13 +95,12 @@ func (e *Engine) SetFilter(pluginNames string) {
 // those engines a fair shot at finishing even phase 1 against a single port.
 const pluginTimeout = 150 * time.Second
 
+// job is one plugin on one target.
+type job struct{ t, p int }
+
 func (e *Engine) Start() {
 	var wg sync.WaitGroup
-	type Job struct {
-		Target models.ScanTarget
-		Plugin models.ScannerPlugin
-	}
-	jobs := make(chan Job, 1000)
+	jobs := make(chan job, 1000)
 
 	for w := 1; w <= e.Concurrency; w++ {
 		wg.Add(1)
@@ -103,67 +110,15 @@ func (e *Engine) Start() {
 				select {
 				case <-e.Ctx.Done():
 					return
-				case job, ok := <-jobs:
+				case j, ok := <-jobs:
 					if !ok {
 						return
 					}
-
-					select {
-					case <-e.Ctx.Done():
-						return
-					default:
+					if len(e.AllowedPlugins) > 0 && !e.AllowedPlugins[e.plugins[j.p].plugin.Name()] {
+						continue
 					}
-
-					if len(e.AllowedPlugins) > 0 {
-						if !e.AllowedPlugins[job.Plugin.Name()] {
-							continue
-						}
-					}
-
-					// Was 300ms flat on every job regardless of plugin weight — across the
-					// ~100 mostly-instant recon/misconfig plugins this alone added tens of
-					// seconds of pure dead time per target that fast single-request plugins
-					// (HostHeader, ViewState...) had to wait out behind everything queued
-					// ahead of them. Kept short (politeness/jitter toward the target) rather
-					// than removed outright.
-					time.Sleep(40 * time.Millisecond)
-
-					// Run the plugin on its own goroutine so a hung/slow plugin.Run
-					// (ScannerPlugin has no context parameter, so it cannot be
-					// interrupted directly) can't block this worker — or Stop —
-					// past pluginTimeout. If it times out, the goroutine is
-					// abandoned to finish or exit on its own; its result is dropped.
-					//
-					// recover() here is load-bearing: an unrecovered panic in any
-					// goroutine crashes the entire process (all concurrent scans,
-					// the whole HTTP server), not just this one plugin/target.
-					resultCh := make(chan *models.Vulnerability, 1)
-					go func(p models.ScannerPlugin, t models.ScanTarget) {
-						defer func() {
-							if r := recover(); r != nil {
-								log.Printf("[!] plugin %q panicked on %s:%d — recovered: %v", p.Name(), t.IP, t.Port, r)
-								resultCh <- nil
-							}
-						}()
-						resultCh <- p.Run(t)
-					}(job.Plugin, job.Target)
-
-					select {
-					case vuln := <-resultCh:
-						if vuln != nil && e.firstSighting(vuln) {
-							e.mu.Lock()
-							e.Results = append(e.Results, *vuln)
-							e.mu.Unlock()
-							if e.OnFind != nil {
-								e.OnFind(vuln)
-							}
-						}
-					case <-time.After(pluginTimeout):
-						// Abandoned: it keeps running until it returns, but once the
-						// scan ends its requests are refused (see SetActiveClient).
-						log.Printf("[!] plugin %q timed out on %s:%d after %s — abandoned", job.Plugin.Name(), job.Target.IP, job.Target.Port, pluginTimeout)
-					case <-e.Ctx.Done():
-						return
+					if !e.runJob(j) {
+						return // stopped
 					}
 				}
 			}
@@ -175,25 +130,116 @@ func (e *Engine) Start() {
 		// against every target, then plugin[1] against every target, and so on —
 		// not all ~100 plugins for target[0] before target[1] gets a single job.
 		// With the old target-outer order, a fast single-request plugin
-		// registered near the end of AddPlugin (HostHeader, ViewState) sat behind
-		// every slow engine for every earlier target combined; here it sits
-		// behind only the same earlier plugins, once, across all targets —
+		// registered near the end of the catalog (HostHeader, ViewState) sat
+		// behind every slow engine for every earlier target combined; here it
+		// sits behind only the same earlier plugins, once, across all targets —
 		// bounding how badly one heavy engine on one target can starve
 		// unrelated fast checks on other targets.
-		for _, plugin := range e.Plugins {
-			for _, target := range e.Targets {
+		defer close(jobs)
+		for p := range e.plugins {
+			for t := range e.Targets {
 				select {
 				case <-e.Ctx.Done():
-					goto FINISH
-				case jobs <- Job{Target: target, Plugin: plugin}:
+					return
+				case jobs <- job{t, p}:
 				}
 			}
 		}
-	FINISH:
-		close(jobs)
 	}()
 
 	wg.Wait()
+}
+
+// runPlugin calls p with the run's context, or without it for a plugin that
+// has not moved to Run(rc, target) yet.
+func runPlugin(p models.ScannerPlugin, rc *models.RunContext, t models.ScanTarget) *models.Vulnerability {
+	switch p := p.(type) {
+	case interface {
+		Run(*models.RunContext, models.ScanTarget) *models.Vulnerability
+	}:
+		return p.Run(rc, t)
+	case interface {
+		Run(models.ScanTarget) *models.Vulnerability
+	}:
+		return p.Run(t)
+	}
+	return nil
+}
+
+// runJob runs one plugin on one target. false = the scan was stopped.
+func (e *Engine) runJob(j job) bool {
+	p := &e.plugins[j.p]
+	target := e.Targets[j.t]
+
+	// Was 300ms flat on every job regardless of plugin weight — across the
+	// ~100 mostly-instant recon/misconfig plugins this alone added tens of
+	// seconds of pure dead time per target that fast single-request plugins
+	// (HostHeader, ViewState...) had to wait out behind everything queued
+	// ahead of them. Kept short (politeness/jitter toward the target) rather
+	// than removed outright.
+	time.Sleep(40 * time.Millisecond)
+	if e.Ctx.Err() != nil {
+		return false
+	}
+
+	// The run's own context and route: on timeout both are ended, so the
+	// abandoned run's requests and dials are refused instead of trailing on
+	// after its slot moved on.
+	jobCtx, endJob := context.WithCancel(e.Ctx)
+	limit := pluginTimeout
+	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Accounts: e.Accounts, Deadline: time.Now().Add(limit)}
+	var jr *jobRoute
+	if e.Route != nil {
+		jr = e.Route.forJob(e.Policy)
+		rc.Route = jr
+	}
+	abandon := func() {
+		if jr != nil {
+			jr.abandon()
+		}
+		endJob()
+	}
+
+	// Run the plugin on its own goroutine so a hung/slow plugin.Run can't
+	// block this worker — or Stop — past its time limit. If it times out, the
+	// goroutine is abandoned to finish or exit on its own; its result is
+	// dropped.
+	//
+	// recover() here is load-bearing: an unrecovered panic in any
+	// goroutine crashes the entire process (all concurrent scans,
+	// the whole HTTP server), not just this one plugin/target.
+	resultCh := make(chan *models.Vulnerability, 1)
+	go func(p models.ScannerPlugin, t models.ScanTarget) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[!] plugin %q panicked on %s:%d — recovered: %v", p.Name(), t.IP, t.Port, r)
+				resultCh <- nil
+			}
+		}()
+		resultCh <- runPlugin(p, rc, t)
+	}(p.plugin, target)
+
+	select {
+	case vuln := <-resultCh:
+		endJob()
+		if vuln != nil && e.firstSighting(vuln) {
+			e.mu.Lock()
+			e.Results = append(e.Results, *vuln)
+			e.mu.Unlock()
+			if e.OnFind != nil {
+				e.OnFind(vuln)
+			}
+		}
+	case <-time.After(limit):
+		// Abandoned: it keeps running until it returns, but its
+		// requests and dials are refused from now on.
+		abandon()
+		log.Printf("[!] plugin %q timed out on %s:%d after %s — abandoned", p.plugin.Name(), target.IP, target.Port, limit)
+	case <-e.Ctx.Done():
+		abandon()
+		return false
+	}
+	return true
 }
 
 // ==========================================
@@ -216,13 +262,7 @@ func DeepScanTargetContext(ctx context.Context, targetURL string) *models.TechPr
 
 	profile := &models.TechProfile{}
 
-	client := &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: models.GetScanTransport(), // scan route + persona, not a bare direct transport
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := models.NewScanClient(models.GetScanTransport(), 5*time.Second, false) // scan route + persona, not a bare direct transport
 
 	req, err := http.NewRequestWithContext(ctx, "HEAD", targetURL, nil)
 	if err != nil {

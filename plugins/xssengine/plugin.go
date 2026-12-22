@@ -18,12 +18,12 @@ type XSSPlugin struct{}
 
 func (p *XSSPlugin) Name() string { return "XSS (Next-Gen - Reflected & DOM)" }
 
-func (p *XSSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	canary := fmt.Sprintf("dormxss%d", time.Now().UnixNano()%99999)
@@ -108,7 +108,7 @@ func (p *XSSPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	// catches filters that block raw payloads but decode/normalize
 	// encoded input before rendering it back unescaped)
 	// ================================================================
-	encodedPayloads := GenerateEncodedPayloads(canary)
+	encodedPayloads := GenerateEncodedPayloads(canary, rc.ScanPolicy())
 
 	for _, ep := range endpoints {
 		for _, param := range params {

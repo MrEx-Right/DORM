@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"DORM/bypassers"
 	"DORM/models"
 )
 
@@ -20,9 +19,9 @@ import (
 // ==========================================
 
 var (
-	activeClient    *http.Client
+	activeClient    *http.Client      // the scan's root-policy client: models.GetClient() (pre-scan, SCI...)
 	activeAnonRT    http.RoundTripper // same transport as activeClient, without the auth header
-	activeTransport *http.Transport   // kept so Traffic Morph's NEW IDENTITY can drop pooled connections
+	activeTransport *http.Transport   // live-identity pool, kept so Traffic Morph's NEW IDENTITY can drop it
 	activeProxyURL  string            // the route's proxy for non-Go clients (headless Chrome); "" = direct
 	activeBgRT      http.RoundTripper // same route, never closed, not counted as scan traffic
 	activeClosed    *atomic.Bool      // set when the scan that owns activeClient ends
@@ -69,10 +68,10 @@ func newScanTransport(proxyFunc func(*http.Request) (*url.URL, error)) *http.Tra
 const scanConnsPerHost = 100
 
 // scanProxyFunc resolves the UI's proxy settings into a Transport.Proxy func.
-// SOCKS5 proxies without their own credentials get the current Traffic Morph
-// isolation credentials, read per request, so a NEW IDENTITY mid-scan takes
-// effect on the next connection (Tor's IsolateSOCKSAuth builds a new circuit
-// for new SOCKS credentials).
+// SOCKS5 proxies without their own credentials get isolation credentials
+// (Tor's IsolateSOCKSAuth builds a new circuit for new SOCKS credentials):
+// the current Traffic Morph token, read per request, so a NEW IDENTITY
+// mid-scan takes effect on the next connection.
 func scanProxyFunc(proxyEnabled bool, proxyURLStr string) func(*http.Request) (*url.URL, error) {
 	if !proxyEnabled {
 		return nil
@@ -132,24 +131,63 @@ func targetsDORMItself(u *url.URL) bool {
 	return ip != nil && ip.IsUnspecified() // 0.0.0.0 and [::] reach this machine too
 }
 
-// SetActiveClient creates a brand new HTTP client with isolated proxy and auth
-// settings for the current scan. The returned endScan closes it: call it when
-// the scan finishes or is stopped.
-func SetActiveClient(auth string, proxyEnabled bool, proxyURLStr string) (endScan func()) {
+// scanRoute is one scan's way out to the target: proxy, auth header and
+// lifetime. Every plugin run gets its own jobRoute on it, so an abandoned
+// run can be refused on its own.
+type scanRoute struct {
+	auth     string
+	viaProxy bool
+	closed   *atomic.Bool    // set when the scan ends
+	base     *http.Transport // Traffic Morph's live identity
+}
+
+// end refuses every further request of the scan and drops its connections.
+func (s *scanRoute) end() {
+	if !s.closed.CompareAndSwap(false, true) {
+		return
+	}
+	s.base.CloseIdleConnections()
+}
+
+// forJob returns the route of one plugin run under policy p.
+func (s *scanRoute) forJob(p models.Policy) *jobRoute {
+	j := &jobRoute{policy: p, scanClosed: s.closed}
+	t := s.base
+	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
+	j.anon = &UARoundTripper{Proxied: t, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
+	return j
+}
+
+// jobRoute is models.JobRoute for one plugin run. abandon (the engine's
+// pluginTimeout) refuses the run's further requests and dials, so a plugin
+// left running in the background cannot keep scanning.
+type jobRoute struct {
+	client     *http.Client
+	anon       *UARoundTripper
+	policy     models.Policy
+	scanClosed *atomic.Bool
+	done       atomic.Bool
+}
+
+func (j *jobRoute) Client() *http.Client             { return j.client }
+func (j *jobRoute) AnonTransport() http.RoundTripper { return j.anon }
+func (j *jobRoute) UserAgent() string                { return morphUserAgent() }
+func (j *jobRoute) Done() bool                       { return j.done.Load() || j.scanClosed.Load() }
+func (j *jobRoute) abandon()                         { j.done.Store(true) }
+
+// SetActiveClient builds the route for a new scan and makes its root-policy
+// client the active one (models.GetClient, the pre-scan crawlers). The
+// returned endScan closes it: call it when the scan finishes or is stopped.
+func SetActiveClient(auth string, proxyEnabled bool, proxyURLStr string, root models.Policy) (route *scanRoute, endScan func()) {
 	proxyFunc := scanProxyFunc(proxyEnabled, proxyURLStr)
 	customTransport := newScanTransport(proxyFunc)
-	closed := new(atomic.Bool)
-
-	client := &http.Client{
-		Transport: &UARoundTripper{
-			Proxied:    customTransport,
-			AuthHeader: auth,
-			ViaProxy:   proxyFunc != nil,
-			Closed:     closed,
-		},
-		Timeout: 10 * time.Second,
+	route = &scanRoute{
+		auth:     auth,
+		viaProxy: proxyFunc != nil,
+		closed:   new(atomic.Bool),
+		base:     customTransport,
 	}
-	anon := &UARoundTripper{Proxied: customTransport, ViaProxy: proxyFunc != nil, Closed: closed}
+	rootRoute := route.forJob(root)
 	bg := &UARoundTripper{Proxied: customTransport, ViaProxy: proxyFunc != nil, Background: true}
 
 	proxyURL := ""
@@ -164,37 +202,39 @@ func SetActiveClient(auth string, proxyEnabled bool, proxyURLStr string) (endSca
 	if activeClosed != nil {
 		activeClosed.Store(true) // a new scan replaces (and has cancelled) the previous one
 	}
-	activeClient = client
-	activeAnonRT = anon
+	activeClient = rootRoute.client
+	activeAnonRT = rootRoute.anon
 	activeBgRT = bg
 	activeTransport = customTransport
 	activeProxyURL = proxyURL
-	activeClosed = closed
+	activeClosed = route.closed
 	activeClientMu.Unlock()
 
-	morphScanStarted(proxyEnabled && proxyFunc != nil, proxyURLStr)
+	morphScanStarted(proxyEnabled && proxyFunc != nil, proxyURLStr, root)
 
 	// The closed client stays the active one until the next scan: plugins
 	// that call models.GetClient() per request must get the refusing client,
 	// not a working fallback. Out-of-scan callers use the background route.
-	return func() {
-		if closed.CompareAndSwap(false, true) {
-			customTransport.CloseIdleConnections()
-		}
-	}
+	return route, route.end
 }
 
 // --- PROXY MIDDLEWARE (The Brain) ---
 type UARoundTripper struct {
 	Proxied    http.RoundTripper
 	AuthHeader string
-	ViaProxy   bool         // for Traffic Morph telemetry only
-	Closed     *atomic.Bool // the owning scan has ended: refuse (nil = never)
-	Background bool         // not scan traffic: not counted in Traffic Morph
+	ViaProxy   bool           // for Traffic Morph telemetry only
+	Closed     *atomic.Bool   // the owning scan has ended: refuse (nil = never)
+	JobDone    *atomic.Bool   // the owning plugin run was abandoned: refuse (nil = never)
+	Policy     *models.Policy // the scan's policy: the delay (nil = no delay)
+	Background bool           // not scan traffic: not counted in Traffic Morph
+}
+
+func (urt *UARoundTripper) refused() bool {
+	return (urt.Closed != nil && urt.Closed.Load()) || (urt.JobDone != nil && urt.JobDone.Load())
 }
 
 func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if urt.Closed != nil && urt.Closed.Load() {
+	if urt.refused() {
 		return nil, errScanClosed
 	}
 	// Every hop of a redirect comes back through here too.
@@ -204,15 +244,32 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 
 	// 1. WAF Rate Limiting / Jitter Bypass — first, so the identity below is
 	// picked at send time: a NEW IDENTITY during the delay applies to this request.
-	bypassers.Sleep()
-	if urt.Closed != nil && urt.Closed.Load() { // the scan ended during the delay
-		return nil, errScanClosed
+	// The request's timeout clock (models.NewScanClient) stops meanwhile:
+	// waiting is not the target being slow.
+	if urt.Policy != nil {
+		if d := urt.Policy.Delay(); d > 0 {
+			clock := models.RequestClockFrom(req.Context())
+			if !clock.Pause() {
+				return nil, req.Context().Err()
+			}
+			t := time.NewTimer(d)
+			select {
+			case <-t.C:
+			case <-req.Context().Done():
+				t.Stop()
+				return nil, req.Context().Err()
+			}
+			clock.Resume()
+		}
+		if urt.refused() { // the scan ended, or the run was abandoned, during the delay
+			return nil, errScanClosed
+		}
 	}
 
 	// 2. User-Agent Rotation (Bukalemun)
-	// Controlled by the Traffic Morph switch (off at launch: one fixed DORM
-	// User-Agent). On, per-request rotation or one sticky persona per identity.
-	// A request whose User-Agent is the test payload itself keeps it.
+	// The Traffic Morph switch: off at launch, one fixed DORM User-Agent;
+	// on, per-request rotation or one sticky persona per identity. A request
+	// whose User-Agent is the test payload itself keeps it.
 	ua := req.Header.Get("User-Agent")
 	if !models.UserAgentKept(req) {
 		ua = morphUserAgent()
@@ -241,7 +298,7 @@ func initFallbackClient() {
 	fallbackOnce.Do(func() {
 		t := newScanTransport(nil)
 		fallbackAnonRT = &UARoundTripper{Proxied: t, Background: true}
-		fallbackClient = &http.Client{Transport: fallbackAnonRT, Timeout: 10 * time.Second}
+		fallbackClient = models.NewScanClient(fallbackAnonRT, models.ScanRequestTimeout, true)
 	})
 }
 

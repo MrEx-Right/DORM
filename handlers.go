@@ -2,7 +2,6 @@ package main
 
 import (
 	"DORM/analyzer"
-	"DORM/bypassers"
 	"DORM/cve"
 	"DORM/dom"
 	"DORM/models"
@@ -290,29 +289,25 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	proxyEnabled := r.URL.Query().Get("proxyEnabled") == "true"
 	proxyUrl := r.URL.Query().Get("proxyUrl")
 
-	// Closing the scan client when this handler returns (DONE or STOP) stops
-	// plugins the engine abandoned at pluginTimeout from scanning on.
-	endScan := SetActiveClient(authHeader, proxyEnabled, proxyUrl)
-	defer endScan()
+	// --- WAF BYPASS SETTINGS: the scan's policy ---
+	// Every plugin run carries it. The User-Agent and identity follow the
+	// Traffic Morph panel live.
+	var root models.Policy
+	if d, err := strconv.Atoi(r.URL.Query().Get("wafDelay")); err == nil {
+		root.DelayMs = d
+	}
+	if j, err := strconv.Atoi(r.URL.Query().Get("wafJitter")); err == nil {
+		root.JitterMs = j
+	}
+	root.NullByte = r.URL.Query().Get("wafNullByte") == "true"
+	root.DoubleURL = r.URL.Query().Get("wafUEP") == "true"
+	root.CaseAlt = r.URL.Query().Get("wafCaseAlt") == "true"
+	root.HPP = r.URL.Query().Get("wafHPP") == "true"
 
-	// --- WAF BYPASS SETTINGS ---
-	bypassers.GlobalDelayConfig.BaseDelayMs = 0
-	bypassers.GlobalDelayConfig.JitterMs = 0
-	if delayStr := r.URL.Query().Get("wafDelay"); delayStr != "" {
-		if d, err := strconv.Atoi(delayStr); err == nil {
-			bypassers.GlobalDelayConfig.BaseDelayMs = d
-		}
-	}
-	if jitterStr := r.URL.Query().Get("wafJitter"); jitterStr != "" {
-		if j, err := strconv.Atoi(jitterStr); err == nil {
-			bypassers.GlobalDelayConfig.JitterMs = j
-		}
-	}
-	bypassers.GlobalEncodingConfig.NullByteEnabled = r.URL.Query().Get("wafNullByte") == "true"
-	bypassers.GlobalEncodingConfig.UEPEnabled = r.URL.Query().Get("wafUEP") == "true"
-	bypassers.GlobalEncodingConfig.CaseAlternateEnabled = r.URL.Query().Get("wafCaseAlt") == "true"
-	bypassers.GlobalEncodingConfig.HPPEnabled = r.URL.Query().Get("wafHPP") == "true"
-	// ----------------------------------------------------
+	// Closing the scan route when this handler returns (DONE or STOP) stops
+	// plugins the engine abandoned at pluginTimeout from scanning on.
+	scanRoute, endScan := SetActiveClient(authHeader, proxyEnabled, proxyUrl, root)
+	defer endScan()
 
 	// Opt-in: allow CloudStoragePlugin's anonymous PUT/write test. Off by
 	// default — the scan operator must explicitly request it.
@@ -632,6 +627,8 @@ WaitLoop:
 	// could starve fast single-request plugins (HostHeader, ViewState...) queued behind them
 	// for many minutes on multi-target scans. More workers drain the shared queue faster.
 	engine.Ctx = ctx        // PASS CONTEXT TO ENGINE
+	engine.Route = scanRoute
+	engine.Policy = root
 
 	// ── Engine-Powered Plugins (Prioritized) ──
 	engine.AddPlugin(&wafengine.WAFDetectorPlugin{})  // WAF Detection — Runs FIRST

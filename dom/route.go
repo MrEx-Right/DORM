@@ -19,8 +19,14 @@ import (
 // instead of leaking direct), and on Tor Chrome uses Tor's default circuit
 // rather than the NEW IDENTITY isolation circuit.
 func RouteOptions() []chromedp.ExecAllocatorOption {
+	return RouteOptionsUA(models.GetScanUserAgent())
+}
+
+// RouteOptionsUA is RouteOptions with the User-Agent a plugin run sends
+// (rc.UserAgent()).
+func RouteOptionsUA(ua string) []chromedp.ExecAllocatorOption {
 	var opts []chromedp.ExecAllocatorOption
-	if ua := models.GetScanUserAgent(); ua != "" {
+	if ua != "" {
 		opts = append(opts, chromedp.UserAgent(ua))
 	}
 	if server, socksHost := chromeProxyServer(models.GetScanProxyURL()); server != "" {

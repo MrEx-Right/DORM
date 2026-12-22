@@ -19,12 +19,12 @@ type SQLInjectionPlugin struct{}
 
 func (p *SQLInjectionPlugin) Name() string { return "SQL Injection (Omni-SQLi v5)" }
 
-func (p *SQLInjectionPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	// Load WAF info
@@ -53,7 +53,7 @@ func (p *SQLInjectionPlugin) Run(target models.ScanTarget) *models.Vulnerability
 	// Safe for SQL keywords (case-insensitive in every mainstream dialect),
 	// unlike doing this to XSS payloads where "alert" is a case-sensitive
 	// JS identifier.
-	if bypassers.GlobalEncodingConfig.CaseAlternateEnabled {
+	if rc.ScanPolicy().CaseAlt {
 		altPayloads := make([]string, 0, len(errorPayloads))
 		for _, p := range errorPayloads {
 			altPayloads = append(altPayloads, bypassers.CaseAlternate(p))
@@ -101,7 +101,7 @@ func (p *SQLInjectionPlugin) Run(target models.ScanTarget) *models.Vulnerability
 	// last) occurrence of a repeated key can miss the value the backend
 	// actually resolves.
 	// ══════════════════════════════════════════════════════════════════════
-	if bypassers.GlobalEncodingConfig.HPPEnabled {
+	if rc.ScanPolicy().HPP {
 		for _, ep := range endpoints {
 			for _, param := range params {
 				q := bypassers.PolluteParam(url.Values{}, param, "1", `' OR 1=1--`)

@@ -5,23 +5,6 @@ import (
 	"time"
 )
 
-// DelayConfig holds the settings for request throttling.
-type DelayConfig struct {
-	BaseDelayMs int
-	JitterMs    int // Maximum random variance added to base delay
-}
-
-// GlobalDelayConfig holds the active configuration applied from the UI.
-var GlobalDelayConfig = DelayConfig{
-	BaseDelayMs: 0,
-	JitterMs:    0,
-}
-
-// Sleep pauses for the GlobalDelayConfig.
-func Sleep() {
-	time.Sleep(Delay(GlobalDelayConfig.BaseDelayMs, GlobalDelayConfig.JitterMs))
-}
-
 // Delay returns one request's throttle pause: baseMs plus or minus a random
 // jitter of up to jitterMs (never below zero), to look like human/random
 // traffic. Zero when baseMs <= 0.

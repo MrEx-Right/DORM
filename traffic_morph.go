@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"DORM/bypassers"
+	"DORM/models"
 )
 
 // ==========================================
@@ -66,6 +67,8 @@ var morph = struct {
 	routeProxyEnabled bool
 	routeProxyURL     string
 	scanSince         time.Time
+	rootDelayMs       int // the scan's WAF Bypass delay
+	rootJitterMs      int
 
 	// telemetry since the last scan client was built
 	total, proxied uint64
@@ -118,9 +121,10 @@ func morphUserAgent() string {
 	return bypassers.GetRandomUserAgent()
 }
 
-func morphScanStarted(viaProxy bool, proxyURL string) {
+func morphScanStarted(viaProxy bool, proxyURL string, root models.Policy) {
 	morph.mu.Lock()
 	defer morph.mu.Unlock()
+	morph.rootDelayMs, morph.rootJitterMs = root.DelayMs, root.JitterMs
 	morph.routeSet = true
 	morph.routeProxyEnabled = viaProxy
 	morph.routeProxyURL = proxyURL
@@ -742,8 +746,8 @@ func handleIdentity(w http.ResponseWriter, r *http.Request) {
 			"lastAt":    lastAt,
 			"scanSince": scanSince,
 			"hosts":     len(morph.hosts),
-			"delayMs":   bypassers.GlobalDelayConfig.BaseDelayMs,
-			"jitterMs":  bypassers.GlobalDelayConfig.JitterMs,
+			"delayMs":   morph.rootDelayMs,
+			"jitterMs":  morph.rootJitterMs,
 		},
 		"egress": morph.lastEgress,
 	}

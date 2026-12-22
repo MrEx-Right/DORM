@@ -55,16 +55,14 @@ func QuickConfig() Config {
 // transport (models.GetScanTransport) so the crawl takes the configured route
 // and wears the Traffic Morph persona instead of announcing itself.
 func newHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: models.GetScanTransport(),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return fmt.Errorf("too many redirects")
-			}
-			return nil
-		},
+	c := models.NewScanClient(models.GetScanTransport(), timeout, true)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		return nil
 	}
+	return c
 }
 
 // Run performs a full site map discovery for the given target URL using the provided Config.
