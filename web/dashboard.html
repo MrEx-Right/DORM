@@ -481,6 +481,7 @@
 
         .auth-label { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; color: var(--text-dim); margin: 12px 0 6px; }
         .auth-label:first-child { margin-top: 0; }
+        .auth-note { font-size: 11.5px; color: var(--text-tertiary); margin-top: 6px; }
 
         .auth-content input:focus {
             border-color: var(--accent);
@@ -2436,6 +2437,10 @@
                         <label class="auth-label" for="auth2Input">Account 2 — a second user, for the cross-user checks (IDOR, BFLA/BOLA)</label>
                         <input type="text" id="auth2Input"
                             placeholder='Same format, another user of the same site. Empty: those checks run unauthenticated'>
+                        <label class="auth-label" for="oastInput">OOB server — interactsh, for out-of-band SSRF</label>
+                        <input type="text" id="oastInput"
+                            placeholder="e.g. https://your-interactsh.example — empty: the out-of-band SSRF check is off">
+                        <div class="auth-note">A public server (such as oast.pro) receives the callback hosts DORM injects; use your own for client work.</div>
                     </div>
 
                     <!-- REPORT EXPORTS -->

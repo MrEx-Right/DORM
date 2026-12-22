@@ -5,6 +5,7 @@ import (
 	"DORM/cve"
 	"DORM/dom"
 	"DORM/models"
+	"DORM/plugins/ssrfengine"
 	"DORM/plugins"
 	"DORM/sci"
 	"DORM/sitemapper"
@@ -694,6 +695,23 @@ WaitLoop:
 
 	// Link Analyzer's passive findings to the main engine output
 	analyzer.OnVulnFound = engine.OnFind
+
+	// Out-of-band SSRF: register with the user's interactsh server for this
+	// scan. A server that cannot be reached is reported, not silently skipped.
+	if oast := strings.TrimSpace(r.URL.Query().Get("oast")); oast != "" && len(activeTargets) > 0 {
+		if err := ssrfengine.StartOAST(ctx, oast, models.BackgroundRoundTripper()); err != nil {
+			first := activeTargets[0]
+			engine.OnFind(&models.Vulnerability{
+				Target:      models.ScanTarget{IP: first.Host, Port: first.Port},
+				Name:        "Out-of-Band Check Unavailable",
+				Severity:    "INFO",
+				Description: "The out-of-band SSRF check did not run: " + err.Error(),
+				Solution:    "Check the OOB server address under Auth Options.",
+			})
+		} else {
+			defer ssrfengine.StopOAST()
+		}
+	}
 
 	engine.Start()
 	// Deferred finalize (registered above) persists EndTime/Status/Vulnerabilities.

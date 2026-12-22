@@ -20,22 +20,31 @@ func (p *SSRFMetadataPlugin) Run(rc *models.RunContext, target models.ScanTarget
 	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
+	// One job per parameter and payload, on the run's workers.
+	type job struct {
+		param string
+		pl    SSRFPayload
+	}
+	var jobs []job
 	for _, param := range Params {
-		inject := RootParam(baseURL, param)
 		for _, group := range AllGroups() {
 			for _, pl := range group {
-				if vuln := Probe(client, inject, target, param, pl.URL, pl.Sig, pl.Desc, pl.CVSS); vuln != nil {
-					return vuln
-				}
+				jobs = append(jobs, job{param, pl})
 			}
 		}
+	}
+	if vuln := rc.First(len(jobs), func(i int) *models.Vulnerability {
+		j := jobs[i]
+		return Probe(client, RootParam(baseURL, j.param), target, j.param, j.pl.URL, j.pl.Sig, j.pl.Desc, j.pl.CVSS)
+	}); vuln != nil {
+		return vuln
 	}
 
 	if vuln := RunLocalhostBypass(client, baseURL, target, Params); vuln != nil {
 		return vuln
 	}
 
-	if vuln := RunOOBCheck(client, baseURL, target, Params); vuln != nil {
+	if vuln := RunOOBCheck(rc.Context(), client, baseURL, target, Params); vuln != nil {
 		return vuln
 	}
 
