@@ -22,7 +22,7 @@ if [ -z "${CI:-}" ] && [ -f "$SRC/dorm_engine.db" ]; then
   echo "lab.sh: $SRC/dorm_engine.db exists; the lab scan would be added to that history. Run it from a fresh clone." >&2
   exit 1
 fi
-GO_IMAGE=golang:1.27.3-bookworm # keep in step with go.mod
+GO_IMAGE=golang:1.27.5-bookworm # keep in step with go.mod
 JUICE=bkimminich/juice-shop:v20.3.0@sha256:cea5a4af4aacee498c491491af0408934ec81d004035c0a02ef3e54395e3bf27
 DVWA=vulnerables/web-dvwa@sha256:dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7
 CLEAN=nginx:1.31.8-alpine@sha256:1ef7ca94d7879df82421428ce13bd1eaa412404953859cf7a5b6512c25e67a60
