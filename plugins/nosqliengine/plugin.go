@@ -19,16 +19,17 @@ type NoSQLPlugin struct{}
 
 func (p *NoSQLPlugin) Name() string { return "NoSQL Injection (Mongo Mayhem v2)" }
 
-func (p *NoSQLPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *NoSQLPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	endpoints := []string{"/login", "/api/users", "/search", "/products", "/api/find", "/", "/api/login", "/auth"}
 	params := []string{"user", "username", "u", "search", "q", "id", "token", "code", "password", "email"}
+	endpoints = models.LiveEndpoints(rc, client, target, endpoints) // the GET phases' guessed paths the target serves
 
 	// ══════════════════════════════════════════════════════════════════════
 	// PHASE 1 — GET $ne Operator Injection

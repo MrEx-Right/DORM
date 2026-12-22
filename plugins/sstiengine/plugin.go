@@ -11,12 +11,12 @@ type SSTIPlugin struct{}
 
 func (p *SSTIPlugin) Name() string { return "SSTI (Template Terminator v3)" }
 
-func (p *SSTIPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SSTIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	if vuln := RunStaticFuzz(client, baseURL, target); vuln != nil {

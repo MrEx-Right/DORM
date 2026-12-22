@@ -87,7 +87,7 @@ var rateLimitProbeEndpoints = []string{
 // ============================================================
 // MAIN RUN
 // ============================================================
-func (p *IPSpoofPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *IPSpoofPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -97,7 +97,7 @@ func (p *IPSpoofPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	// of being blocked and disrupting the rest of the concurrent scan.
 	time.Sleep(8 * time.Second)
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ==================================================================

@@ -13,13 +13,13 @@ type WebCachePoisoningPlugin struct{}
 
 func (p *WebCachePoisoningPlugin) Name() string { return "Web Cache Poisoning (Smart Verification)" }
 
-func (p *WebCachePoisoningPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WebCachePoisoningPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	endpoints := []string{"/", "/login", "/about", "/faq", "/assets/"}

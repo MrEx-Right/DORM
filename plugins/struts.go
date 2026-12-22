@@ -24,11 +24,11 @@ var ognlErrorSignatures = []string{
 	"ognl.MethodFailedException",
 }
 
-func (p *StrutsPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *StrutsPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
-	client := models.GetClient()
+	client := rc.Client()
 	req, _ := http.NewRequest("GET", getURL(target, "/struts2-showcase/"), nil)
 	payload := "%{(#_='=').(#t=@java.lang.System@currentTimeMillis()).(#t)}"
 	req.Header.Set("Content-Type", payload)

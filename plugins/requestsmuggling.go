@@ -87,7 +87,7 @@ func readSmuggleResponses(conn net.Conn, first, quiet time.Duration) smuggleRead
 	return res
 }
 
-func (p *RequestSmugglingPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}

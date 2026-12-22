@@ -15,12 +15,12 @@ type FileUploadPlugin struct{}
 
 func (p *FileUploadPlugin) Name() string { return "Unrestricted File Upload (RCE)" }
 
-func (p *FileUploadPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *FileUploadPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	endpoints := []string{"/upload", "/upload.php", "/api/upload", "/fileupload", "/ajax_upload.php"}

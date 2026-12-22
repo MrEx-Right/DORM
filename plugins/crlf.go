@@ -16,12 +16,12 @@ type CRLFPlugin struct{}
 
 func (p *CRLFPlugin) Name() string { return "CRLF Injection (Header Hijack v2)" }
 
-func (p *CRLFPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *CRLFPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── CRLF encoding variants ────────────────────────────────────────

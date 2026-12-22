@@ -10,7 +10,7 @@ type TraversalPlugin struct{}
 
 func (p *TraversalPlugin) Name() string { return "Directory Traversal" }
 
-func (p *TraversalPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *TraversalPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -18,7 +18,7 @@ func (p *TraversalPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	payloads := []string{"/../../../../etc/passwd", "/..%2f..%2f..%2f..%2fetc%2fpasswd", "/windows/win.ini"}
 
 	for _, pay := range payloads {
-		resp, err := models.GetClient().Get(getURL(target, pay))
+		resp, err := rc.Client().Get(getURL(target, pay))
 		if err == nil {
 			defer func() { _ = resp.Body.Close() }()
 			buf := make([]byte, 2048)

@@ -56,7 +56,7 @@ func cacheHitEvidence(h http.Header) string {
 // already sees the same page on the real path, nothing private can leak
 // through the cache — that was the 2026-10-22 dynatrace.com FP: a public
 // page, no auth configured, and "authed" and "anonymous" were the same request.
-func (p *WCDPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *WCDPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -64,12 +64,8 @@ func (p *WCDPlugin) Run(target models.ScanTarget) *models.Vulnerability {
 	baseURL := getURL(target, "")
 	// Neither client follows redirects: a dynamic path that sends the
 	// anonymous user to /login must not be compared as the login page.
-	authedClient := models.NoRedirectClient()
-	anonClient := &http.Client{ // no scan auth header, same route and persona
-		Timeout:       10 * time.Second,
-		Transport:     models.GetScanTransport(),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	authedClient := rc.NoRedirectClient()
+	anonClient := models.NewScanClient(rc.AnonTransport(), 10*time.Second, false) // no scan auth header, same route and persona
 
 	get := func(c *http.Client, u string) (int, http.Header, string, bool) {
 		resp, err := c.Get(u)

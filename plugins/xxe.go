@@ -16,12 +16,12 @@ type XXEPlugin struct{}
 
 func (p *XXEPlugin) Name() string { return "XXE Injection (XML Devil v2)" }
 
-func (p *XXEPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *XXEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	// ── Target endpoints ──────────────────────────────────────────────

@@ -13,7 +13,7 @@ type RaceConditionPlugin struct{}
 
 func (p *RaceConditionPlugin) Name() string { return "Race Condition (State Mutation)" }
 
-func (p *RaceConditionPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *RaceConditionPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
@@ -30,7 +30,7 @@ func (p *RaceConditionPlugin) Run(target models.ScanTarget) *models.Vulnerabilit
 	}
 
 	concurrencyLevel := 15
-	client := models.GetClient()
+	client := rc.Client()
 
 	for _, endpoint := range commonEndpoints {
 		targetURL := getURL(target, endpoint)

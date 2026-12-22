@@ -9,12 +9,12 @@ type BlindRCEPlugin struct{}
 
 func (p *BlindRCEPlugin) Name() string { return "Blind Command Injection (Phantom Strike v3)" }
 
-func (p *BlindRCEPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *BlindRCEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := models.GetURL(target, "")
 
 	// Pre-generate both probe sets (2s and 7s)

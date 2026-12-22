@@ -12,12 +12,12 @@ type LFIPlugin struct{}
 
 func (p *LFIPlugin) Name() string { return "LFI (Local File Inclusion - Smart)" }
 
-func (p *LFIPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *LFIPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "")
 
 	endpoints := []string{

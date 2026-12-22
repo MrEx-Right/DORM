@@ -14,14 +14,14 @@ type DangerousMethodsPlugin struct{}
 
 func (p *DangerousMethodsPlugin) Name() string { return "Dangerous HTTP Methods" }
 
-func (p *DangerousMethodsPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DangerousMethodsPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
 	// Redirects are not followed: a redirected TRACE/PUT is not the method
 	// being accepted here (Go turns PUT into GET on 301/302/303).
-	client := models.NoRedirectClient()
+	client := rc.NoRedirectClient()
 
 	// TRACE: only a server that actually echoes the request is vulnerable to
 	// XST. The OPTIONS "Allow" header is not evidence — IIS lists TRACE in

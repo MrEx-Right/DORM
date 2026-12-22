@@ -10,12 +10,12 @@ type JavaDeserializationPlugin struct{}
 
 func (p *JavaDeserializationPlugin) Name() string { return "Java Deserialization Risk" }
 
-func (p *JavaDeserializationPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *JavaDeserializationPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	resp, err := models.GetClient().Get(getURL(target, "/"))
+	resp, err := rc.Client().Get(getURL(target, "/"))
 	if err != nil {
 		return nil
 	}

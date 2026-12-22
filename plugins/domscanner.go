@@ -15,7 +15,7 @@ type DOMScannerPlugin struct{}
 
 func (p *DOMScannerPlugin) Name() string { return "DOM XSS & SPA Scanner (Chrome)" }
 
-func (p *DOMScannerPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *DOMScannerPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}

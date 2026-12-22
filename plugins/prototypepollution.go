@@ -12,12 +12,12 @@ type PrototypePollutionPlugin struct{}
 
 func (p *PrototypePollutionPlugin) Name() string { return "Node.js Prototype Pollution" }
 
-func (p *PrototypePollutionPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *PrototypePollutionPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 	baseURL := getURL(target, "/")
 
 	payload := `{"__proto__":{"dorm_check": "polluted"}, "constructor": {"prototype": {"dorm_check": "polluted"}}}`
