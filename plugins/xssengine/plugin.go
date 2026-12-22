@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,61 +46,101 @@ func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 		"term", "text", "name", "input", "value", "data", "url", "redirect",
 		"callback", "next", "return", "page", "file", "path",
 	}
+	endpoints = models.LiveEndpoints(rc, client, target, endpoints)
 
+	// inert marks the path/parameter pairs whose probe came back normally
+	// (no error, no block) without the canary: the page does not echo that
+	// parameter, so no payload sent in it can come back either. Phases 2
+	// and 2b skip them; every payload carries the canary.
+	type pair struct{ ep, param string }
+	inert := map[pair]bool{}
+	var inertMu sync.Mutex
+
+	var probes []pair
 	for _, ep := range endpoints {
 		for _, param := range params {
-			probeURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(charProbe))
-			resp, err := client.Get(probeURL)
-			if err != nil {
-				continue
-			}
-			probeBody := models.ReadBody(resp, 32768)
-
-			if strings.Contains(probeBody, `"`) && strings.Contains(probeBody, `<`) &&
-				strings.Contains(probeBody, canary) {
-				return &models.Vulnerability{
-					Target:      target,
-					Name:        "Reflected XSS (Character Probe — Unfiltered)",
-					Severity:    "HIGH",
-					CVSS:        8.0,
-					Description: fmt.Sprintf("Dangerous characters (< > \" ' /) are reflected unencoded in response body.\nThis confirms a strong XSS vulnerability without encoding protection.\nURL: %s?%s=%s\nParam: %s", baseURL+ep, param, charProbe, param),
-					Solution:    "Apply context-aware output encoding. Use HTML entity encoding for HTML contexts, JS encoding for script contexts. Adopt a Content Security Policy (CSP).",
-					Reference:   "https://owasp.org/www-community/attacks/xss/",
+			probes = append(probes, pair{ep, param})
+		}
+	}
+	if v := rc.First(len(probes), func(i int) *models.Vulnerability {
+		ep, param := probes[i].ep, probes[i].param
+		probeURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(charProbe))
+		resp, err := client.Get(probeURL)
+		if err != nil {
+			return nil
+		}
+		probeBody := models.ReadBody(resp, 32768)
+		if resp.StatusCode < 400 && !strings.Contains(probeBody, canary) {
+			// The probe's < > " ' can get a WAF's block page, and some
+			// answer 200: the parameter is inert only if the bare
+			// canary is not echoed either.
+			plain, err := client.Get(fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, canary))
+			if err == nil {
+				plainBody := models.ReadBody(plain, 32768)
+				if plain.StatusCode < 400 && !strings.Contains(plainBody, canary) {
+					inertMu.Lock()
+					inert[probes[i]] = true
+					inertMu.Unlock()
 				}
 			}
+			return nil
 		}
+
+		// The probe's own " ' < > must come back right after the
+		// canary, unencoded: any HTML page has a " and a < somewhere.
+		if !reflectedUnencoded(resp, probeBody, canary+`"'<>`) {
+			return nil
+		}
+		return &models.Vulnerability{
+			Target:      target,
+			Name:        "Reflected XSS (Character Probe — Unfiltered)",
+			Severity:    "HIGH",
+			CVSS:        8.0,
+			Description: fmt.Sprintf("Dangerous characters (< > \" ' /) are reflected unencoded in response body.\nThis confirms a strong XSS vulnerability without encoding protection.\nURL: %s?%s=%s\nParam: %s", baseURL+ep, param, charProbe, param),
+			Solution:    "Apply context-aware output encoding. Use HTML entity encoding for HTML contexts, JS encoding for script contexts. Adopt a Content Security Policy (CSP).",
+			Reference:   "https://owasp.org/www-community/attacks/xss/",
+		}
+	}); v != nil {
+		return v
 	}
 
 	// ================================================================
 	// PHASE 2: REFLECTED XSS — WAF-Adaptive Payload Arsenal
 	// ================================================================
-	payloads := GetPayloads(canary, wafType)
-
+	payloads := GetPayloads(canary, wafType) // also the spider phase's payloads
+	type job struct{ url, param, payload string }
+	var jobs []job
 	for _, ep := range endpoints {
 		for _, param := range params {
+			if inert[pair{ep, param}] {
+				continue
+			}
 			for _, payload := range payloads {
-				targetURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload))
-				resp, err := client.Get(targetURL)
-				if err != nil {
-					continue
-				}
-				body := models.ReadBody(resp, 32768)
-
-				if strings.Contains(body, canary) {
-					if ContainsXSSIndicator(body) {
-						return &models.Vulnerability{
-							Target:      target,
-							Name:        "Reflected XSS (Verified — Payload Executed)",
-							Severity:    "HIGH",
-							CVSS:        7.5,
-							Description: fmt.Sprintf("XSS payload reflected and unencoded in response body.\nURL: %s\nParameter: %s\nPayload: %s", targetURL, param, payload),
-							Solution:    "Implement context-aware output encoding. Deploy strict Content-Security-Policy headers.",
-							Reference:   "https://owasp.org/www-community/attacks/xss/",
-						}
-					}
-				}
+				jobs = append(jobs, job{fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload)), param, payload})
 			}
 		}
+	}
+	if v := rc.First(len(jobs), func(i int) *models.Vulnerability {
+		targetURL, param, payload := jobs[i].url, jobs[i].param, jobs[i].payload
+		resp, err := client.Get(targetURL)
+		if err != nil {
+			return nil
+		}
+		body := models.ReadBody(resp, 32768)
+		if !reflectedUnencoded(resp, body, payload) {
+			return nil
+		}
+		return &models.Vulnerability{
+			Target:      target,
+			Name:        "Reflected XSS (Verified — Payload Executed)",
+			Severity:    "HIGH",
+			CVSS:        7.5,
+			Description: fmt.Sprintf("XSS payload reflected and unencoded in response body.\nURL: %s\nParameter: %s\nPayload: %s", targetURL, param, payload),
+			Solution:    "Implement context-aware output encoding. Deploy strict Content-Security-Policy headers.",
+			Reference:   "https://owasp.org/www-community/attacks/xss/",
+		}
+	}); v != nil {
+		return v
 	}
 
 	// ================================================================
@@ -109,32 +150,41 @@ func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	// encoded input before rendering it back unescaped)
 	// ================================================================
 	encodedPayloads := GenerateEncodedPayloads(canary, rc.ScanPolicy())
+	bases := EncodingBasePayloads(canary)
 
+	type encJob struct{ url, param, payload string }
+	var encJobs []encJob
 	for _, ep := range endpoints {
 		for _, param := range params {
+			if inert[pair{ep, param}] {
+				continue
+			}
 			for _, payload := range encodedPayloads {
-				targetURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload))
-				resp, err := client.Get(targetURL)
-				if err != nil {
-					continue
-				}
-				body := models.ReadBody(resp, 32768)
-
-				if strings.Contains(body, canary) {
-					if ContainsXSSIndicator(body) {
-						return &models.Vulnerability{
-							Target:      target,
-							Name:        "Reflected XSS (Encoding-Bypass Variant)",
-							Severity:    "HIGH",
-							CVSS:        7.5,
-							Description: fmt.Sprintf("An encoding-transformed XSS payload (double URL / unicode / HTML entity / null-byte) reflected and executed unencoded in the response body.\nURL: %s\nParameter: %s\nPayload: %s", targetURL, param, payload),
-							Solution:    "Normalize and validate all input encodings before output. Apply context-aware output encoding after full decoding, not before. Deploy strict Content-Security-Policy headers.",
-							Reference:   "https://owasp.org/www-community/attacks/xss/",
-						}
-					}
-				}
+				encJobs = append(encJobs, encJob{fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(payload)), param, payload})
 			}
 		}
+	}
+	if v := rc.First(len(encJobs), func(i int) *models.Vulnerability {
+		targetURL, param, payload := encJobs[i].url, encJobs[i].param, encJobs[i].payload
+		resp, err := client.Get(targetURL)
+		if err != nil {
+			return nil
+		}
+		body := models.ReadBody(resp, 32768)
+		if !reflectedAnyUnencoded(resp, body, bases) {
+			return nil
+		}
+		return &models.Vulnerability{
+			Target:      target,
+			Name:        "Reflected XSS (Encoding-Bypass Variant)",
+			Severity:    "HIGH",
+			CVSS:        7.5,
+			Description: fmt.Sprintf("An encoding-transformed XSS payload (double URL / unicode / HTML entity / null-byte) reflected and executed unencoded in the response body.\nURL: %s\nParameter: %s\nPayload: %s", targetURL, param, payload),
+			Solution:    "Normalize and validate all input encodings before output. Apply context-aware output encoding after full decoding, not before. Deploy strict Content-Security-Policy headers.",
+			Reference:   "https://owasp.org/www-community/attacks/xss/",
+		}
+	}); v != nil {
+		return v
 	}
 
 	// ================================================================
@@ -142,49 +192,58 @@ func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	// ================================================================
 	key := "endpoints_" + target.IP
 	if existing, ok := models.SharedData.Load(key); ok {
-		spiderEndpoints := existing.([]models.Endpoint)
-		for _, ep := range spiderEndpoints {
+		type job struct {
+			ep             models.Endpoint
+			param, payload string
+		}
+		var jobs []job
+		for _, ep := range existing.([]models.Endpoint) {
 			if len(ep.Params) == 0 {
 				continue
 			}
 			for _, param := range ep.Params {
 				for _, payload := range payloads[:min(len(payloads), 20)] { // limit to first 20 payloads for spider
-					var resp *http.Response
-					var err error
-
-					if ep.Method == "GET" {
-						u, e := url.Parse(ep.URL)
-						if e != nil {
-							continue
-						}
-						q := u.Query()
-						q.Set(param, payload)
-						u.RawQuery = q.Encode()
-						resp, err = client.Get(u.String())
-					} else if ep.Method == "POST" {
-						formData := url.Values{}
-						formData.Set(param, payload)
-						resp, err = client.PostForm(ep.URL, formData)
-					}
-
-					if err != nil || resp == nil {
-						continue
-					}
-					body := models.ReadBody(resp, 32768)
-
-					if strings.Contains(body, canary) && ContainsXSSIndicator(body) {
-						return &models.Vulnerability{
-							Target:      target,
-							Name:        fmt.Sprintf("Reflected XSS (Spider-Discovered — %s)", ep.Method),
-							Severity:    "HIGH",
-							CVSS:        7.5,
-							Description: fmt.Sprintf("XSS payload reflected on a %s parameter discovered by Spider.\nURL: %s\nParameter: %s\nPayload: %s", ep.Method, ep.URL, param, payload),
-							Solution:    "Apply context-aware output encoding. Sanitize all user-controlled inputs server-side.",
-							Reference:   "https://owasp.org/www-community/attacks/xss/",
-						}
-					}
+					jobs = append(jobs, job{ep, param, payload})
 				}
 			}
+		}
+		if v := rc.First(len(jobs), func(i int) *models.Vulnerability {
+			ep, param, payload := jobs[i].ep, jobs[i].param, jobs[i].payload
+			var resp *http.Response
+			var err error
+			switch ep.Method {
+			case "GET":
+				u, e := url.Parse(ep.URL)
+				if e != nil {
+					return nil
+				}
+				q := u.Query()
+				q.Set(param, payload)
+				u.RawQuery = q.Encode()
+				resp, err = client.Get(u.String())
+			case "POST":
+				formData := url.Values{}
+				formData.Set(param, payload)
+				resp, err = client.PostForm(ep.URL, formData)
+			}
+			if err != nil || resp == nil {
+				return nil
+			}
+			body := models.ReadBody(resp, 32768)
+			if !reflectedUnencoded(resp, body, payload) {
+				return nil
+			}
+			return &models.Vulnerability{
+				Target:      target,
+				Name:        fmt.Sprintf("Reflected XSS (Spider-Discovered — %s)", ep.Method),
+				Severity:    "HIGH",
+				CVSS:        7.5,
+				Description: fmt.Sprintf("XSS payload reflected on a %s parameter discovered by Spider.\nURL: %s\nParameter: %s\nPayload: %s", ep.Method, ep.URL, param, payload),
+				Solution:    "Apply context-aware output encoding. Sanitize all user-controlled inputs server-side.",
+				Reference:   "https://owasp.org/www-community/attacks/xss/",
+			}
+		}); v != nil {
+			return v
 		}
 	}
 
@@ -199,7 +258,8 @@ func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	// ================================================================
 	// PHASE 5: CONTEXT-AWARE INJECTION
 	// ================================================================
-	contextResult := RunContextAwareInjection(client, baseURL, target, canary, endpoints, params)
+	contextResult := RunContextAwareInjection(rc, client, baseURL, target, canary, endpoints, params,
+		func(ep, param string) bool { return inert[pair{ep, param}] })
 	if contextResult != nil {
 		return contextResult
 	}
@@ -207,22 +267,28 @@ func (p *XSSPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	return nil
 }
 
-// ContainsXSSIndicator checks if the body contains unencoded XSS-relevant HTML.
-func ContainsXSSIndicator(body string) bool {
-	lower := strings.ToLower(body)
-	return strings.Contains(lower, "<script") ||
-		strings.Contains(lower, "<img") ||
-		strings.Contains(lower, "<svg") ||
-		strings.Contains(lower, "<iframe") ||
-		strings.Contains(lower, "<details") ||
-		strings.Contains(lower, "<body") ||
-		strings.Contains(lower, "onerror=") ||
-		strings.Contains(lower, "onload=") ||
-		strings.Contains(lower, "ontoggle=") ||
-		strings.Contains(lower, "onpageshow=") ||
-		strings.Contains(lower, "onfocus=") ||
-		strings.Contains(lower, "onmouseover=") ||
-		strings.Contains(lower, "javascript:")
+// reflectedUnencoded reports whether body shows payload back exactly as
+// sent — every <, >, " and ' in it unencoded — in a response a browser
+// renders as HTML. Finding only the canary somewhere in the page plus a
+// "<script" or "<body" anywhere else on it (every HTML page has one)
+// flagged any site that echoes a parameter, even HTML-encoded, as
+// reflected XSS.
+func reflectedUnencoded(resp *http.Response, body, payload string) bool {
+	if payload == "" || !strings.Contains(body, payload) {
+		return false
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	return ct == "" || strings.Contains(ct, "html")
+}
+
+// reflectedAnyUnencoded is reflectedUnencoded for any of payloads.
+func reflectedAnyUnencoded(resp *http.Response, body string, payloads []string) bool {
+	for _, p := range payloads {
+		if reflectedUnencoded(resp, body, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func min(a, b int) int {

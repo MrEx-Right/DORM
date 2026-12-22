@@ -153,25 +153,37 @@ func GetContextPayloads(ctx ReflectionContext, canary string) []string {
 
 // RunContextAwareInjection performs context-aware XSS injection.
 // First sends a canary to detect the reflection context, then sends
-// context-specific payloads for higher accuracy.
-func RunContextAwareInjection(client *http.Client, baseURL string, target models.ScanTarget, canary string, endpoints, params []string) *models.Vulnerability {
+// context-specific payloads for higher accuracy. Each path and parameter is
+// one job on the run's workers; skip(ep, param) leaves out a pair already
+// known not to echo the parameter.
+func RunContextAwareInjection(rc *models.RunContext, client *http.Client, baseURL string, target models.ScanTarget, canary string, endpoints, params []string, skip func(ep, param string) bool) *models.Vulnerability {
+	type pair struct{ ep, param string }
+	var jobs []pair
 	for _, ep := range endpoints {
 		for _, param := range params {
+			if skip == nil || !skip(ep, param) {
+				jobs = append(jobs, pair{ep, param})
+			}
+		}
+	}
+	return rc.First(len(jobs), func(i int) *models.Vulnerability {
+		ep, param := jobs[i].ep, jobs[i].param
+		{
 			// Step 1: Send canary and detect context
 			probeURL := fmt.Sprintf("%s%s?%s=%s", baseURL, ep, param, url.QueryEscape(canary))
 			resp, err := client.Get(probeURL)
 			if err != nil {
-				continue
+				return nil
 			}
 			body := models.ReadBody(resp, 32768)
 
 			if !strings.Contains(body, canary) {
-				continue
+				return nil
 			}
 
 			ctx := DetectContext(body, canary)
 			if ctx == ContextUnknown {
-				continue
+				return nil
 			}
 
 			// Step 2: Send context-specific payloads
@@ -184,7 +196,7 @@ func RunContextAwareInjection(client *http.Client, baseURL string, target models
 				}
 				body2 := models.ReadBody(resp2, 32768)
 
-				if strings.Contains(body2, canary) && ContainsXSSIndicator(body2) {
+				if reflectedUnencoded(resp2, body2, payload) {
 					contextName := contextToString(ctx)
 					return &models.Vulnerability{
 						Target:   target,
@@ -206,8 +218,8 @@ func RunContextAwareInjection(client *http.Client, baseURL string, target models
 				}
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func contextToString(ctx ReflectionContext) string {

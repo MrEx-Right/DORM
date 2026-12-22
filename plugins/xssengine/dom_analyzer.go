@@ -3,43 +3,81 @@ package xssengine
 import (
 	"DORM/models"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
-	"net/http"
 )
 
 // ============================================================
 //  DOM XSS ANALYZER — Static JavaScript Bundle Analysis
-//  Source→Sink taint tracking with multi-hop support
+//  A source counts only inside the expression a sink receives
 // ============================================================
+//
+// Built bundles put a whole application on one or two lines, so "a source
+// and a sink on the same line" (or within five lines) is true of almost every
+// modern site: a React bundle that reads a token from localStorage and ships
+// react-helmet (which uses dangerouslySetInnerHTML for <script> tags) matched.
+// The analyzer therefore reads the expression each sink receives — up to the
+// end of that argument or statement — and reports only when an
+// attacker-controlled source is part of that expression, directly or through
+// a variable assigned from it shortly before.
 
-// Precompile DOM XSS sink/source detection patterns
 var (
-	// Sources: things that read attacker-controlled input
+	// Sources an attacker sets directly: the page URL, the referrer and the
+	// window name. Storage, cookies and postMessage data are left out: what
+	// reaches them is decided by the site's own code, which a regex cannot see.
 	domXSSSourcePattern = regexp.MustCompile(
-		`(?i)(location\.(hash|search|pathname|href)|document\.URL|document\.referrer|` +
-			`window\.name|document\.cookie|localStorage\.|sessionStorage\.|` +
-			`URLSearchParams|\.searchParams|postMessage|MessageEvent)`)
+		`\b(?:(?:window|document|self|top)\.)?location\.(?:hash|search|href)\b|` +
+			`\bdocument\.(?:URL|documentURI|baseURI|referrer)\b|\bwindow\.name\b`)
 
-	// Sinks: dangerous functions/properties that can cause XSS
-	domXSSSinkPattern = regexp.MustCompile(
-		`(?i)(document\.write\s*\(|document\.writeln\s*\(|\.innerHTML\s*=|\.outerHTML\s*=|` +
-			`eval\s*\(|setTimeout\s*\(|setInterval\s*\(|new\s+Function\s*\(|` +
-			`\.src\s*=|\.href\s*=|\.action\s*=|import\s*\(|` +
-			`\.insertAdjacentHTML\s*\(|\.setAttribute\s*\(\s*["']on|` +
-			`\$\s*\(\s*location|jQuery\s*\(\s*location|` +
-			`\.html\s*\(|\.append\s*\(|\.prepend\s*\(|` +
-			`\.after\s*\(|\.before\s*\(|\.replaceWith\s*\(|` +
-			`\.wrap\s*\(|\.wrapAll\s*\(|` +
-			`React\.createElement|dangerouslySetInnerHTML|` +
-			`v-html|ng-bind-html)`)
+	// A source used only as a condition or measured is not data in the sink.
+	domSourceUsedAsTest = regexp.MustCompile(
+		`^\)*\s*(?:===?|!==?)|^\)*\.length\b|^\)*\.(?:includes|startsWith|endsWith|indexOf|lastIndexOf)\s*\(`)
+	domSourceComparedBefore = regexp.MustCompile(`(?:===?|!==?|typeof|\.test\s*\()\s*$`)
+
+	// Browsers percent-encode < > " and space in the URL they hand to script,
+	// so URL data becomes markup only once it is decoded. window.name is not
+	// encoded.
+	domURLDecoder = regexp.MustCompile(
+		`\b(?:decodeURIComponent|decodeURI|unescape)\s*\(|\bURLSearchParams\b|\.searchParams\b`)
+
+	// An expression passed through one of these is not raw input any more.
+	domSanitizer = regexp.MustCompile(
+		`\b(?:DOMPurify|sanitize\w*|escape\w*|encodeURIComponent|encodeURI|htmlEncode\w*|encodeHTML\w*|createTextNode)\b`)
+
+	// A function handed to setTimeout/setInterval is code, not a string.
+	domFunctionArg = regexp.MustCompile(`^\s*(?:function\b|async\b|\(?[\w$,\s]*\)?\s*=>)`)
 
 	// JS file detection pattern
 	jsFilePattern = regexp.MustCompile(`(?i)href=["']([^"']+\.js[^"']*?)["']|src=["']([^"']+\.js[^"']*?)["']`)
 
-	// Variable assignment pattern for multi-hop tracking
-	varAssignPattern = regexp.MustCompile(`(?i)\b(var|let|const)\s+(\w+)\s*=`)
+	// name = <expr>, with or without var/let/const; a property (a.b =) is not
+	// a local variable.
+	domAssignPattern = regexp.MustCompile(`(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*=[^=>]`)
 )
+
+const (
+	sinkHTML = iota // the expression is parsed as markup
+	sinkJS          // the expression is run as code
+)
+
+type domSink struct {
+	name string
+	re   *regexp.Regexp // matches up to the first character of the expression
+	kind int
+}
+
+var domSinks = []domSink{
+	{"innerHTML/outerHTML", regexp.MustCompile(`\.(?:inner|outer)HTML\s*\+?=\s*`), sinkHTML},
+	{"document.write", regexp.MustCompile(`\bdocument\.write(?:ln)?\s*\(`), sinkHTML},
+	{"insertAdjacentHTML", regexp.MustCompile("\\.insertAdjacentHTML\\s*\\(\\s*(?:\"[^\"]*\"|'[^']*'|`[^`]*`|[\\w$.]+)\\s*,\\s*"), sinkHTML},
+	{"dangerouslySetInnerHTML", regexp.MustCompile(`\b__html\s*:\s*`), sinkHTML},
+	{"jQuery .html()", regexp.MustCompile(`\.html\s*\(`), sinkHTML},
+	{"eval", regexp.MustCompile(`(?:^|[^\w$.])eval\s*\(`), sinkJS},
+	{"new Function", regexp.MustCompile(`\bnew\s+Function\s*\(`), sinkJS},
+	{"setTimeout/setInterval (string)", regexp.MustCompile(`\bset(?:Timeout|Interval)\s*\(`), sinkJS},
+	{"inline event handler", regexp.MustCompile("\\.setAttribute\\s*\\(\\s*[\"'`]on\\w+[\"'`]\\s*,\\s*"), sinkJS},
+}
 
 // ScanDOMXSS fetches the target page, discovers JS files, and statically
 // analyses them for unsafe source-to-sink data flows.
@@ -69,7 +107,6 @@ func ScanDOMXSS(client *http.Client, baseURL string, target models.ScanTarget) *
 		}
 		jsSource := models.ReadBody(resp2, 524288) // 512KB
 
-		// Perform line-by-line source → sink analysis
 		finding := analyzeJSForDOMXSS(jsSource, jsURL, target)
 		if finding != nil {
 			return finding
@@ -79,99 +116,208 @@ func ScanDOMXSS(client *http.Client, baseURL string, target models.ScanTarget) *
 	return nil
 }
 
-// analyzeJSForDOMXSS performs static taint analysis on a JavaScript source.
+// analyzeJSForDOMXSS reports the first sink whose expression carries an
+// attacker-controlled source, directly or through a variable.
 func analyzeJSForDOMXSS(source, jsURL string, target models.ScanTarget) *models.Vulnerability {
-	lines := strings.Split(source, "\n")
-
-	// Phase 1: Direct source→sink on same line or nearby lines
-	for i, line := range lines {
-		sourceMatch := domXSSSourcePattern.FindString(line)
-		if sourceMatch == "" {
-			continue
-		}
-
-		// Check same line for a sink
-		sinkMatch := domXSSSinkPattern.FindString(line)
-		if sinkMatch != "" {
-			snippet := strings.TrimSpace(line)
-			if len(snippet) > 200 {
-				snippet = snippet[:200] + "..."
-			}
-			return buildDOMXSSVuln(target, jsURL, sourceMatch, sinkMatch, i+1, snippet)
-		}
-
-		// Check surrounding lines (±5 lines) for proximity analysis
-		startCtx := i - 5
-		if startCtx < 0 {
-			startCtx = 0
-		}
-		endCtx := i + 5
-		if endCtx >= len(lines) {
-			endCtx = len(lines) - 1
-		}
-		contextBlock := strings.Join(lines[startCtx:endCtx+1], "\n")
-
-		sinkMatchCtx := domXSSSinkPattern.FindString(contextBlock)
-		if sinkMatchCtx != "" {
-			snippet := strings.TrimSpace(contextBlock)
-			if len(snippet) > 300 {
-				snippet = snippet[:300] + "..."
-			}
-			return buildDOMXSSVuln(target, jsURL, sourceMatch, sinkMatchCtx, i+1, snippet)
-		}
+	type tainted struct {
+		name       string
+		end        int  // offset just past the assigned expression
+		decoded    bool // the assignment already decoded URL data
+		rawWinName bool
+		srcText    string
 	}
 
-	// Phase 2: Multi-hop taint tracking (variable assignment chain)
-	taintedVars := make(map[string]int) // var name → line number
-
-	for i, line := range lines {
-		sourceMatch := domXSSSourcePattern.FindString(line)
-		if sourceMatch != "" {
-			// Check if the source is assigned to a variable
-			varMatches := varAssignPattern.FindStringSubmatch(line)
-			if len(varMatches) >= 3 {
-				taintedVars[varMatches[2]] = i
-			}
-		}
-	}
-
-	// Check if any tainted variable flows into a sink
-	for varName, sourceLine := range taintedVars {
-		for i, line := range lines {
-			if i <= sourceLine {
+	// Phase 1: a source inside the sink's own expression.
+	for _, s := range domSinks {
+		for _, loc := range s.re.FindAllStringIndex(source, -1) {
+			expr := captureJSExpr(source, loc[1])
+			src, ok := domTaintedExpr(expr, s.kind)
+			if !ok {
 				continue
 			}
-			if strings.Contains(line, varName) {
-				sinkMatch := domXSSSinkPattern.FindString(line)
-				if sinkMatch != "" {
-					snippet := fmt.Sprintf("Source (line %d): %s\n... flows to ...\nSink (line %d): %s",
-						sourceLine+1, strings.TrimSpace(lines[sourceLine]),
-						i+1, strings.TrimSpace(line))
-					if len(snippet) > 400 {
-						snippet = snippet[:400] + "..."
-					}
-					return &models.Vulnerability{
-						Target:   target,
-						Name:     "DOM XSS — Multi-Hop Taint Flow (Static Analysis)",
-						Severity: "HIGH",
-						CVSS:     7.5,
-						Description: fmt.Sprintf(
-							"Static analysis detected a multi-hop taint flow from attacker-controlled source through variable '%s' to a dangerous sink.\n\n"+
-								"📄 File: %s\n"+
-								"🔴 Tainted Variable: %s\n"+
-								"🎯 Sink: %s\n\n"+
-								"Data Flow:\n%s",
-							varName, jsURL, varName, sinkMatch, snippet,
-						),
-						Solution:  "Never pass user-controlled input through variables to DOM manipulation functions. Use textContent instead of innerHTML.",
-						Reference: "https://owasp.org/www-community/attacks/DOM_Based_XSS",
-					}
+			return buildDOMXSSVuln(target, jsURL, src, s.name, lineOf(source, loc[0]), around(source, loc[0], loc[1]+len(expr)))
+		}
+	}
+
+	// Phase 2: name = <source expr>; ... sink(<expr using name>) within the
+	// next 600 characters, with no reassignment of name in between.
+	var vars []tainted
+	for _, m := range domAssignPattern.FindAllStringSubmatchIndex(source, -1) {
+		name := source[m[2]:m[3]]
+		if isJSKeyword(name) {
+			continue
+		}
+		exprStart := m[1] - 1 // the pattern consumed one character past '='
+		expr := captureJSExpr(source, exprStart)
+		src, ok := firstUsableSource(expr)
+		if !ok || domSanitizer.MatchString(expr) {
+			continue
+		}
+		vars = append(vars, tainted{
+			name: name, end: exprStart + len(expr),
+			decoded:    domURLDecoder.MatchString(expr),
+			rawWinName: strings.Contains(src, "window.name"),
+			srcText:    src,
+		})
+	}
+	for _, v := range vars {
+		windowEnd := v.end + 600
+		if windowEnd > len(source) {
+			windowEnd = len(source)
+		}
+		region := source[v.end:windowEnd]
+		use := regexp.MustCompile(`(?:^|[^\w$.])` + regexp.QuoteMeta(v.name) + `(?:[^\w$]|$)`)
+		reassign := regexp.MustCompile(`(?:^|[^\w$.])` + regexp.QuoteMeta(v.name) + `\s*=[^=>]`)
+		for _, s := range domSinks {
+			for _, loc := range s.re.FindAllStringIndex(region, -1) {
+				if reassign.MatchString(region[:loc[0]]) {
+					continue
+				}
+				expr := captureJSExpr(region, loc[1])
+				if !use.MatchString(expr) || domSanitizer.MatchString(expr) {
+					continue
+				}
+				if s.kind == sinkJS && domFunctionArg.MatchString(expr) {
+					continue
+				}
+				if s.kind == sinkHTML && !v.rawWinName && !v.decoded && !domURLDecoder.MatchString(expr) {
+					continue
+				}
+				at := v.end + loc[0]
+				snippet := fmt.Sprintf("Source: %s = %s\n... flows to ...\nSink: %s",
+					v.name, clip(strings.TrimSpace(source[v.end-minInt(v.end, 160):v.end]), 160),
+					clip(region[loc[0]:loc[1]+len(expr)], 200))
+				return &models.Vulnerability{
+					Target:   target,
+					Name:     "DOM XSS — Multi-Hop Taint Flow (Static Analysis)",
+					Severity: "HIGH",
+					CVSS:     7.5,
+					Description: fmt.Sprintf(
+						"Static analysis found attacker-controlled data assigned to variable '%s' and passed to a dangerous sink shortly after.\n\n"+
+							"📄 File: %s\n"+
+							"📍 Line: ~%d\n"+
+							"🔴 Source: %s\n"+
+							"🔴 Tainted Variable: %s\n"+
+							"🎯 Sink: %s\n\n"+
+							"Data Flow:\n%s\n\n"+
+							"This is a static finding: confirm it in a browser before treating it as exploitable.",
+						v.name, jsURL, lineOf(source, at), v.srcText, v.name, s.name, snippet,
+					),
+					Solution:  "Never pass user-controlled input through variables to DOM manipulation functions. Use textContent instead of innerHTML.",
+					Reference: "https://owasp.org/www-community/attacks/DOM_Based_XSS",
 				}
 			}
 		}
 	}
 
 	return nil
+}
+
+// domTaintedExpr reports whether expr, the expression a sink receives, carries
+// an attacker-controlled source in a form that sink can run.
+func domTaintedExpr(expr string, kind int) (string, bool) {
+	src, ok := firstUsableSource(expr)
+	if !ok || domSanitizer.MatchString(expr) {
+		return "", false
+	}
+	if kind == sinkJS && domFunctionArg.MatchString(expr) {
+		return "", false
+	}
+	if kind == sinkHTML && !strings.Contains(src, "window.name") && !domURLDecoder.MatchString(expr) {
+		return "", false
+	}
+	return src, true
+}
+
+// firstUsableSource returns the first source in expr that is used as data,
+// not only compared or measured.
+func firstUsableSource(expr string) (string, bool) {
+	for _, loc := range domXSSSourcePattern.FindAllStringIndex(expr, -1) {
+		if domSourceUsedAsTest.MatchString(expr[loc[1]:]) || domSourceComparedBefore.MatchString(expr[:loc[0]]) {
+			continue
+		}
+		return expr[loc[0]:loc[1]], true
+	}
+	return "", false
+}
+
+// captureJSExpr returns the expression starting at start: up to the ';', ',' or end
+// of line at its own level, or the ')' ']' '}' that closes its enclosing
+// bracket — the end of a call argument, an assignment or a comma-separated
+// statement in minified code. Brackets and string literals are skipped as
+// units. At most 400 characters.
+func captureJSExpr(s string, start int) string {
+	depth := 0
+	var quote byte
+	end := start
+	for i := start; i < len(s) && i-start < 400; i++ {
+		c := s[i]
+		end = i + 1
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				end = i + 1
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return s[start:i]
+			}
+			depth--
+		case ';', '\n':
+			if depth == 0 {
+				return s[start:i]
+			}
+		case ',':
+			if depth == 0 {
+				return s[start:i]
+			}
+		}
+	}
+	if end > len(s) {
+		end = len(s)
+	}
+	return s[start:end]
+}
+
+var jsKeywords = map[string]bool{
+	"if": true, "for": true, "while": true, "return": true, "var": true, "let": true,
+	"const": true, "new": true, "typeof": true, "case": true, "in": true, "of": true,
+}
+
+func isJSKeyword(s string) bool { return jsKeywords[s] }
+
+func lineOf(s string, off int) int { return strings.Count(s[:off], "\n") + 1 }
+
+func around(s string, from, to int) string {
+	if to > len(s) {
+		to = len(s)
+	}
+	return clip(strings.TrimSpace(s[from:to]), 300)
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func buildDOMXSSVuln(target models.ScanTarget, jsURL, source, sink string, lineNum int, snippet string) *models.Vulnerability {
@@ -181,12 +327,13 @@ func buildDOMXSSVuln(target models.ScanTarget, jsURL, source, sink string, lineN
 		Severity: "HIGH",
 		CVSS:     8.0,
 		Description: fmt.Sprintf(
-			"Static analysis of JavaScript bundle detected an attacker-controlled source flowing into a dangerous sink.\n\n"+
+			"Static analysis of a JavaScript file found an attacker-controlled source inside the expression a dangerous sink receives.\n\n"+
 				"📄 File: %s\n"+
 				"📍 Line: ~%d\n"+
 				"🔴 Source (tainted input): %s\n"+
 				"🎯 Sink (execution point): %s\n\n"+
-				"Code Context:\n%s",
+				"Sink Expression:\n%s\n\n"+
+				"This is a static finding: confirm it in a browser before treating it as exploitable.",
 			jsURL, lineNum, source, sink, snippet,
 		),
 		Solution:  "Never pass user-controlled input (location.hash, location.search, etc.) directly to dangerous DOM manipulation functions. Use textContent instead of innerHTML. Implement a strict Content-Security-Policy.",
