@@ -24,17 +24,17 @@ type MCPExposurePlugin struct{}
 
 func (p *MCPExposurePlugin) Name() string { return "MCP Server Exposure Scanner" }
 
-func (p *MCPExposurePlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *MCPExposurePlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	if v := checkMCPStreamableHTTP(client, target); v != nil {
 		return v
 	}
-	return checkMCPSSETransport(target)
+	return checkMCPSSETransport(rc, target)
 }
 
 // mcpStreamableEndpoints are conventional locations for MCP's "Streamable
@@ -209,13 +209,16 @@ func checkMCPStreamableHTTP(client *http.Client, target models.ScanTarget) *mode
 
 // mcpSSEClient is a short, local timeout client — separate from the shared
 // target client — because an SSE stream can stay open indefinitely and must
-// never block the overall scan. It still rides the scan route and persona.
-var mcpSSEClient = &http.Client{Timeout: 3 * time.Second, Transport: models.GetScanTransport()}
+// never block the overall scan. It still rides the run's route and persona.
+func mcpSSEClient(rc *models.RunContext) *http.Client {
+	return models.NewScanClient(rc.AnonTransport(), 3*time.Second, true)
+}
 
 // checkMCPSSETransport probes the legacy HTTP+SSE MCP transport: a GET to
 // /sse should emit an "event: endpoint" / "data: <url>" handshake pointing
 // at a session-scoped POST endpoint.
-func checkMCPSSETransport(target models.ScanTarget) *models.Vulnerability {
+func checkMCPSSETransport(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
+	sseClient := mcpSSEClient(rc)
 	sseURL := getURL(target, "/sse")
 	req, err := http.NewRequest("GET", sseURL, nil)
 	if err != nil {
@@ -223,7 +226,7 @@ func checkMCPSSETransport(target models.ScanTarget) *models.Vulnerability {
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := mcpSSEClient.Do(req)
+	resp, err := sseClient.Do(req)
 	if err != nil {
 		return nil
 	}
@@ -265,7 +268,7 @@ func checkMCPSSETransport(target models.ScanTarget) *models.Vulnerability {
 		postURL = getURL(target, postURL)
 	}
 
-	result, sessionID, err := postMCPJSONRPC(mcpSSEClient, postURL, mcpInitializeRequest, "")
+	result, sessionID, err := postMCPJSONRPC(sseClient, postURL, mcpInitializeRequest, "")
 	if err != nil || !isValidMCPInitializeResult(result) {
 		return &models.Vulnerability{
 			Target:      target,
@@ -278,7 +281,7 @@ func checkMCPSSETransport(target models.ScanTarget) *models.Vulnerability {
 		}
 	}
 
-	toolsResult, _, err := postMCPJSONRPC(mcpSSEClient, postURL, mcpToolsListRequest, sessionID)
+	toolsResult, _, err := postMCPJSONRPC(sseClient, postURL, mcpToolsListRequest, sessionID)
 	var tools []map[string]interface{}
 	if err == nil {
 		tools = extractMCPTools(toolsResult)

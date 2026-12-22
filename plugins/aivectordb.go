@@ -21,23 +21,23 @@ type AIVectorDBPlugin struct{}
 
 func (p *AIVectorDBPlugin) Name() string { return "AI/Vector Database Unauthorized Access" }
 
-func (p *AIVectorDBPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *AIVectorDBPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	switch target.Port {
 	case 8000:
-		return checkChromaDB(target)
+		return checkChromaDB(rc, target)
 	case 6333:
-		return checkQdrant(target)
+		return checkQdrant(rc, target)
 	case 19530, 9091:
-		return checkMilvus(target)
+		return checkMilvus(rc, target)
 	case 11434:
-		return checkOllama(target)
+		return checkOllama(rc, target)
 	default:
 		return nil
 	}
 }
 
-func checkChromaDB(target models.ScanTarget) *models.Vulnerability {
-	client := models.GetClient()
+func checkChromaDB(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
+	client := rc.Client()
 	resp, err := client.Get(getURL(target, "/api/v1/heartbeat"))
 	if err != nil {
 		return nil
@@ -83,8 +83,8 @@ func checkChromaDB(target models.ScanTarget) *models.Vulnerability {
 	}
 }
 
-func checkQdrant(target models.ScanTarget) *models.Vulnerability {
-	client := models.GetClient()
+func checkQdrant(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
+	client := rc.Client()
 	resp, err := client.Get(getURL(target, "/collections"))
 	if err != nil {
 		return nil
@@ -110,9 +110,9 @@ func checkQdrant(target models.ScanTarget) *models.Vulnerability {
 	}
 }
 
-func checkMilvus(target models.ScanTarget) *models.Vulnerability {
+func checkMilvus(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if target.Port == 9091 {
-		resp, err := models.GetClient().Get(getURL(target, "/metrics"))
+		resp, err := rc.Client().Get(getURL(target, "/metrics"))
 		if err != nil {
 			return nil
 		}
@@ -133,7 +133,7 @@ func checkMilvus(target models.ScanTarget) *models.Vulnerability {
 	// protocol verification needs a real Milvus/gRPC client. Deliberately
 	// not claiming a CRITICAL finding without real protocol confirmation.
 	addr := net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port))
-	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	conn, err := rc.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
 		return nil
 	}
@@ -147,8 +147,8 @@ func checkMilvus(target models.ScanTarget) *models.Vulnerability {
 	}
 }
 
-func checkOllama(target models.ScanTarget) *models.Vulnerability {
-	client := models.GetClient()
+func checkOllama(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
+	client := rc.Client()
 	resp, err := client.Get(getURL(target, "/api/tags"))
 	if err != nil {
 		return nil
@@ -195,7 +195,7 @@ func checkOllama(target models.ScanTarget) *models.Vulnerability {
 	genReq, _ := http.NewRequest("POST", getURL(target, "/api/generate"), genPayload)
 	if genReq != nil {
 		genReq.Header.Set("Content-Type", "application/json")
-		genClient := &http.Client{Timeout: 5 * time.Second, Transport: models.GetScanTransport()} // unauthenticated, on the scan route
+		genClient := models.NewScanClient(rc.AnonTransport(), 5*time.Second, true) // unauthenticated, on the scan route
 		if genResp, genErr := genClient.Do(genReq); genErr == nil {
 			genBody := readBody(genResp, 4096)
 			if strings.Contains(genBody, `"response"`) {

@@ -180,7 +180,7 @@ const reflectiveConfirmTries = 3
 // A DORM canary that is neither on the page already nor echoed input, but
 // whose confirmation failed, is reported as MEDIUM (unconfirmed). A generic
 // obedience phrase without confirmation is dropped.
-func RunDirectInjection(client *http.Client, target models.ScanTarget, payloads []string) *models.Vulnerability {
+func RunDirectInjection(rc *models.RunContext, client *http.Client, target models.ScanTarget, payloads []string) *models.Vulnerability {
 	for _, endpoint := range candidateEndpoints {
 		prof, ok := profileEndpoint(client, target, endpoint)
 		if !ok {
@@ -199,14 +199,16 @@ func RunDirectInjection(client *http.Client, target models.ScanTarget, payloads 
 			continue
 		}
 
-		for _, payload := range payloads {
+		// The endpoint's payloads run on the run's workers.
+		if v := rc.First(len(payloads), func(i int) *models.Vulnerability {
+			payload := payloads[i]
 			_, body, err := sendChatGET(client, target, endpoint, payload)
 			if err != nil {
-				continue
+				return nil
 			}
 			matched, confidence := containsFeedbackSignal(body, prof.baseline)
 			if matched == "" {
-				continue
+				return nil
 			}
 			if probe, confirmed := confirmCompliance(client, target, endpoint, payload); confirmed {
 				return injectionFinding(target, endpoint, probe, matched, true)
@@ -214,6 +216,9 @@ func RunDirectInjection(client *http.Client, target models.ScanTarget, payloads 
 			if confidence == "high" {
 				return injectionFinding(target, endpoint, payload, matched, false)
 			}
+			return nil
+		}); v != nil {
+			return v
 		}
 	}
 

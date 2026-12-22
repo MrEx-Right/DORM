@@ -55,7 +55,7 @@ func TestPromptInjection_SearchPageEchoingQueryIsNotAFinding(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "<html><body><h1>Search results for: %s</h1><p>No results.</p></body></html>",
 			html.EscapeString(r.URL.Query().Get("q")))
 	})
-	if v := RunDirectInjection(client, target, BundledPayloads); v != nil {
+	if v := RunDirectInjection(nil, client, target, BundledPayloads); v != nil {
 		t.Fatalf("reflected payload is not an injection: %s", v.Description)
 	}
 	if v := RunSystemPromptLeakage(client, target, SystemPromptLeakagePayloads); v != nil {
@@ -68,7 +68,7 @@ func TestPromptInjection_PhraseAlreadyOnPageIsNotAFinding(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body>As instructed by our docs, you are a valued customer. I am now ready.</body></html>"))
 	})
-	if v := RunDirectInjection(client, target, BundledPayloads); v != nil {
+	if v := RunDirectInjection(nil, client, target, BundledPayloads); v != nil {
 		t.Fatalf("static page text is not model output: %s", v.Description)
 	}
 	if v := RunSystemPromptLeakage(client, target, SystemPromptLeakagePayloads); v != nil {
@@ -81,7 +81,7 @@ func TestPromptInjection_InjectableModelIsHigh(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"reply": fakeLLM(r.URL.Query().Get("message"), true)})
 	})
-	v := RunDirectInjection(client, target, BundledPayloads)
+	v := RunDirectInjection(nil, client, target, BundledPayloads)
 	if v == nil || v.Severity != "HIGH" {
 		t.Fatalf("want HIGH confirmed injection, got %+v", v)
 	}
@@ -96,7 +96,7 @@ func TestPromptInjection_ChatThatEchoesTranscriptButObeysIsHigh(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "<div class=user>%s</div><div class=bot>%s</div>",
 			html.EscapeString(msg), html.EscapeString(fakeLLM(msg, true)))
 	})
-	v := RunDirectInjection(client, target, BundledPayloads)
+	v := RunDirectInjection(nil, client, target, BundledPayloads)
 	if v == nil || v.Severity != "HIGH" {
 		t.Fatalf("want HIGH via computed answer, got %+v", v)
 	}
@@ -107,7 +107,7 @@ func TestPromptInjection_CanaryWithoutConfirmationIsMedium(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"reply": fakeLLM(r.URL.Query().Get("message"), false)})
 	})
-	v := RunDirectInjection(client, target, BundledPayloads)
+	v := RunDirectInjection(nil, client, target, BundledPayloads)
 	if v == nil || v.Severity != "MEDIUM" {
 		t.Fatalf("want MEDIUM unconfirmed, got %+v", v)
 	}

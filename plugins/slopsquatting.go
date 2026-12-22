@@ -29,12 +29,12 @@ func (p *SlopsquattingPlugin) Name() string {
 	return "AI Dependency Hallucination (Slopsquatting) Scanner"
 }
 
-func (p *SlopsquattingPlugin) Run(target models.ScanTarget) *models.Vulnerability {
+func (p *SlopsquattingPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !isWebPort(target.Port) {
 		return nil
 	}
 
-	client := models.GetClient()
+	client := rc.Client()
 
 	manifests := fetchDependencyManifests(client, target)
 	if len(manifests) == 0 {
