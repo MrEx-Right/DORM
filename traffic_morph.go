@@ -723,7 +723,7 @@ func handleIdentity(w http.ResponseWriter, r *http.Request) {
 		scanSince = &t
 	}
 	resp := map[string]any{
-		"version":       "v2.0.0",
+		"version":       dormVersion,
 		"enabled":       morph.enabled,
 		"generation":    morph.generation,
 		"identitySince": morph.identitySince,

@@ -10,11 +10,24 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
 
+const dormVersion = "v2.0.0"
+
+// main runs DORM on the desktop. "dorm serve" runs it as a server instead
+// (serve.go and the server package); both use the three functions below.
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		os.Exit(runServer(os.Args[2:]))
+	}
+	runDesktop()
+}
+
+// wireEngine connects the packages' hooks to the engine.
+func wireEngine() {
 	models.GetClient = getClient
 	models.ScanRoundTripper = scanRoundTripper
 	models.GetScanProxyURL = getScanProxyURL
@@ -27,8 +40,11 @@ func main() {
 	}
 	models.GetCVEByID = cve.GetCVEByID
 	models.SearchExploitDB = SearchExploitDB
-	// 1. Initialize the Database
-	InitDB("dorm_engine.db")
+}
+
+// openStorage opens the database, dorm_engine.db in the working directory.
+func openStorage(dsn string) {
+	InitDB(dsn)
 
 	// Clean up any scans left "Running" by a previous process instance
 	// (crash, manual close, restart) — otherwise they sit in history forever
@@ -43,6 +59,13 @@ func main() {
 			fmt.Printf("[Sitemapper] DB save error for %s: %v\n", host, err)
 		}
 	}
+}
+
+func runDesktop() {
+	wireEngine()
+
+	// 1. Initialize the Database
+	openStorage("dorm_engine.db")
 
 	// 2. Sync full CVEProject database (~280K CVEs) — blocking at startup
 	cve.SyncFullDatabase()
@@ -56,6 +79,56 @@ func main() {
 	// projectdiscovery/nuclei-templates release in the background.
 	nuclei.Start()
 
+	registerRoutes()
+
+	url := "http://localhost:" + dashboardPort
+
+	banner := `
+██████╗  ██████╗ ██████╗ ███╗   ███╗
+██╔══██╗██╔═══██╗██╔══██╗████╗ ████║
+██║  ██║██║   ██║██████╔╝██╔████╔██║
+██║  ██║██║   ██║██╔══██╗██║╚██╔╝██║
+██████╔╝╚██████╔╝██║  ██║██║ ╚═╝ ██║
+╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝ ` + dormVersion + `
+
+       [ Security Engine • Active ]
+`
+	fmt.Println("\033[38;5;214m" + banner + "\033[0m")
+	fmt.Println("\033[1;30m====================================================\033[0m")
+	fmt.Printf("\033[1;32m[*] Server Active: \033[1;36m%s\033[0m\n", url)
+	fmt.Printf("\033[1;32m[*] Analyzer Proxy Active on Port: \033[1;36m8081\033[0m\n")
+	fmt.Println("\033[1;30m====================================================\033[0m")
+
+	go func() {
+		time.Sleep(1 * time.Second)
+		openBrowser(url)
+	}()
+
+	// 3. Start Native Analyzer Proxy in background
+	go func() {
+		if err := analyzer.StartAnalyzer("8081"); err != nil {
+			fmt.Println("Analyzer Error:", err)
+		}
+	}()
+
+	// 4. Sync the AI/LLM prompt-injection payload corpus in background —
+	// fire-and-forget, never blocks server startup or a scan on GitHub.
+	go func() {
+		promptinjectionengine.StartBackgroundSync()
+	}()
+
+	// This machine only: localOnly refuses every other Host anyway.
+	listeners, err := analyzer.ListenLoopback(dashboardPort)
+	if err == nil {
+		err = analyzer.ServeAll(&http.Server{Handler: localOnly(http.DefaultServeMux)}, listeners)
+	}
+	if err != nil {
+		fmt.Println("ERROR:", err)
+	}
+}
+
+// registerRoutes puts the dashboard and its API on http.DefaultServeMux.
+func registerRoutes() {
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		http.ServeFile(w, r, "web/dashboard.html")
@@ -111,47 +184,6 @@ func main() {
 
 	// DOM-Crawler real-time event stream (SSE)
 	http.HandleFunc("/dom-events", handleDOMEvents)
-
-	port := ":" + dashboardPort
-	url := "http://localhost" + port
-
-	banner := `
-██████╗  ██████╗ ██████╗ ███╗   ███╗
-██╔══██╗██╔═══██╗██╔══██╗████╗ ████║
-██║  ██║██║   ██║██████╔╝██╔████╔██║
-██║  ██║██║   ██║██╔══██╗██║╚██╔╝██║
-██████╔╝╚██████╔╝██║  ██║██║ ╚═╝ ██║
-╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝ v2.0.0
-
-       [ Security Engine • Active ]
-`
-	fmt.Println("\033[38;5;214m" + banner + "\033[0m")
-	fmt.Println("\033[1;30m====================================================\033[0m")
-	fmt.Printf("\033[1;32m[*] Server Active: \033[1;36m%s\033[0m\n", url)
-	fmt.Printf("\033[1;32m[*] Analyzer Proxy Active on Port: \033[1;36m8081\033[0m\n")
-	fmt.Println("\033[1;30m====================================================\033[0m")
-
-	go func() {
-		time.Sleep(1 * time.Second)
-		openBrowser(url)
-	}()
-
-	// 3. Start Native Analyzer Proxy in background
-	go func() {
-		if err := analyzer.StartAnalyzer("8081"); err != nil {
-			fmt.Println("Analyzer Error:", err)
-		}
-	}()
-
-	// 4. Sync the AI/LLM prompt-injection payload corpus in background —
-	// fire-and-forget, never blocks server startup or a scan on GitHub.
-	go func() {
-		promptinjectionengine.StartBackgroundSync()
-	}()
-
-	if err := http.ListenAndServe(port, localOnly(http.DefaultServeMux)); err != nil {
-		fmt.Println("ERROR:", err)
-	}
 }
 
 // noCacheHeaders wraps a handler so every response carries the same

@@ -110,8 +110,9 @@ const defaultProxyURL = "http://127.0.0.1:" + morphAnalyzerPort
 // fall through their loops and exit.
 var errScanClosed = errors.New("dorm: scan has ended, request not sent")
 
-// dashboardPort is where main serves the dashboard and its API.
-const dashboardPort = "8080"
+// dashboardPort is where main serves the dashboard and its API ("dorm serve
+// -port" changes it).
+var dashboardPort = "8080"
 
 // errSelfRequest is what a scan request to DORM's own dashboard or analyzer
 // returns instead of being sent.
