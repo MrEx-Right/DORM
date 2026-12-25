@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -158,8 +159,8 @@ func (s *scanRoute) end() {
 func (s *scanRoute) forJob(p models.Policy) *jobRoute {
 	j := &jobRoute{policy: p, scanClosed: s.closed}
 	t := s.base
-	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, Login: s.login, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
-	j.anon = &UARoundTripper{Proxied: t, Login: s.login, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
+	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
+	j.anon = &UARoundTripper{Proxied: t, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
 	return j
 }
 
@@ -226,6 +227,19 @@ func SetActiveClient(auth, auth2 string, hosts []string, proxyEnabled bool, prox
 	return route, route.end
 }
 
+// maxScanBody is the most of one response a scan reads, after decompression;
+// the rest is cut off as if the body ended there. Go unpacks gzip on its own,
+// so without a cap a target could turn a 600 KB answer into gigabytes of
+// memory. It is the largest limit any scan component sets for itself (a
+// sitemap.xml).
+const maxScanBody = 10 << 20
+
+// cappedBody ends a response body after a fixed number of bytes.
+type cappedBody struct {
+	io.Reader
+	io.Closer
+}
+
 // scanLogin is what a scan logs in with, and the hosts that may see it.
 type scanLogin struct {
 	hosts   []string
@@ -281,6 +295,7 @@ type UARoundTripper struct {
 	Proxied    http.RoundTripper
 	AuthHeader string
 	Login      *scanLogin     // who may see AuthHeader and the test accounts (nil = no login)
+	MaxBody    int64          // most bytes of a response body to hand on (0 = all)
 	ViaProxy   bool           // for Traffic Morph telemetry only
 	Closed     *atomic.Bool   // the owning scan has ended: refuse (nil = never)
 	JobDone    *atomic.Bool   // the owning plugin run was abandoned: refuse (nil = never)
@@ -353,14 +368,18 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		morphRecordRequest(ua, urt.ViaProxy, req.URL.Hostname())
 	}
 
-	return urt.Proxied.RoundTrip(req)
+	resp, err := urt.Proxied.RoundTrip(req)
+	if err == nil && urt.MaxBody > 0 && resp.StatusCode != http.StatusSwitchingProtocols {
+		resp.Body = cappedBody{io.LimitReader(resp.Body, urt.MaxBody), resp.Body}
+	}
+	return resp, err
 }
 
 func initFallbackClient() {
 	fallbackOnce.Do(func() {
 		t := newScanTransport(nil)
 		fallbackAnonRT = &UARoundTripper{Proxied: t, Background: true}
-		fallbackClient = models.NewScanClient(fallbackAnonRT, models.ScanRequestTimeout, true)
+		fallbackClient = models.NewScanClient(&UARoundTripper{Proxied: t, MaxBody: maxScanBody, Background: true}, models.ScanRequestTimeout, true)
 	})
 }
 
