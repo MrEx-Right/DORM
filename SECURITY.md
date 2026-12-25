@@ -18,7 +18,7 @@ Since DORM is an actively developed security tool, we strictly support the lates
 If you discover a security vulnerability within DORM (e.g., RCE, Leak, Unsafe Handling), please follow these steps to report it responsibly:
 
 ### How to Report
-1.  Email the details to: **[aratmakefehangmail.com]** 
+1.  Email the details to: **[aratmakefehan@gmail.com]** 
 2.  Include a proof-of-concept (PoC) or detailed steps to reproduce the issue.
 3.  We will acknowledge your report within **48 hours**.
 
