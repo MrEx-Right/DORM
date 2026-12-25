@@ -4,12 +4,43 @@ import (
 	"DORM/models"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"syscall"
 	"time"
 )
+
+// DashboardPort is the port DORM's own dashboard listens on. The proxy never
+// connects to it, nor to itself (see refuseOwnPorts).
+var DashboardPort = "8080"
+
+// ownPort is the port StartAnalyzer listens on.
+var ownPort = "8081"
+
+var errOwnPort = errors.New("refused: this is DORM's own dashboard or analyzer")
+
+// refuseOwnPorts is the net.Dialer.Control of every connection the proxy
+// opens. DORM's API trusts requests that name localhost, so a client that
+// reached it through this proxy would skip the dashboard's guard. The check
+// is on the address being dialed, after DNS: a name that resolves to
+// 127.0.0.1 is refused too, over plain HTTP and CONNECT alike.
+func refuseOwnPorts(_, address string, _ syscall.RawConn) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || (port != DashboardPort && port != ownPort) {
+		return err
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return errOwnPort
+	}
+	return nil
+}
+
+func proxyDialer() *net.Dialer {
+	return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: refuseOwnPorts}
+}
 
 // OnVulnFound is a callback to report vulnerabilities to the main engine
 var OnVulnFound func(*models.Vulnerability)
@@ -22,6 +53,7 @@ type ProxyHandler struct {
 func NewProxyHandler() *ProxyHandler {
 	return &ProxyHandler{
 		transport: &http.Transport{
+			DialContext:         proxyDialer().DialContext,
 			TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
 			MaxIdleConns:        100,
 			MaxIdleConnsPerHost: 100,
@@ -213,7 +245,7 @@ func (p *ProxyHandler) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Proxy Error: connection cannot be hijacked", http.StatusInternalServerError)
 		return
 	}
-	upstream, err := net.DialTimeout("tcp", host, 10*time.Second)
+	upstream, err := proxyDialer().Dial("tcp", host)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Proxy Error: %v", err), http.StatusBadGateway)
 		return
@@ -245,13 +277,38 @@ func (p *ProxyHandler) tunnel(w http.ResponseWriter, r *http.Request) {
 	_ = upstream.Close()
 }
 
-// StartAnalyzer starts the proxy server on the given port
+// StartAnalyzer starts the proxy server on the given port, on this machine
+// only: it has no login, so on every interface it was an open proxy for
+// anyone who could reach the port.
 func StartAnalyzer(port string) error {
-	handler := NewProxyHandler()
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: handler,
+	ownPort = port
+	listeners, err := ListenLoopback(port)
+	if err != nil {
+		return err
 	}
 	fmt.Println("[+] Native Analyzer Proxy started on port", port)
-	return server.ListenAndServe()
+	return ServeAll(&http.Server{Handler: NewProxyHandler()}, listeners)
+}
+
+// ListenLoopback listens on 127.0.0.1:port and, where the machine has IPv6,
+// on [::1]:port as well, since "localhost" may resolve to either.
+func ListenLoopback(port string) ([]net.Listener, error) {
+	v4, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		return nil, err
+	}
+	out := []net.Listener{v4}
+	if v6, err := net.Listen("tcp6", net.JoinHostPort("::1", port)); err == nil {
+		out = append(out, v6)
+	}
+	return out, nil
+}
+
+// ServeAll serves srv on every listener and returns the first error.
+func ServeAll(srv *http.Server, listeners []net.Listener) error {
+	errs := make(chan error, len(listeners))
+	for _, ln := range listeners {
+		go func() { errs <- srv.Serve(ln) }()
+	}
+	return <-errs
 }
