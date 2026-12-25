@@ -1,0 +1,74 @@
+name: Server Mode
+
+# Installs `dorm serve` both ways SERVER_MODE.md describes and checks that it
+# scans, answers on this machine only, and keeps scans and queue through a
+# stop and a crash:
+#   docker-check - server/deploy/Dockerfile and docker-compose.yml
+#   server-test  - the binary under server/deploy/dorm.service (systemd)
+# The checks are in .github/servermode/check.sh.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-mode-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    # The nightly run's copy. Without one DORM downloads the full snapshot.
+    - name: Restore CVE database
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: cve/cve_full.json
+        key: cve-db-${{ github.run_id }}
+        restore-keys: cve-db-
+
+    # The desktop file is for Docker Desktop and is not run here.
+    - name: Check the Compose files
+      run: |
+        docker compose -f server/deploy/docker-compose.yml config -q
+        docker compose -f server/deploy/docker-compose.yml -f server/deploy/docker-compose.desktop.yml config -q
+
+    - name: Run DORM in Docker
+      run: bash .github/servermode/check.sh docker
+
+  server-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Go
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: go.mod
+        cache: true
+
+    - name: Restore CVE database
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: cve/cve_full.json
+        key: cve-db-${{ github.run_id }}
+        restore-keys: cve-db-
+
+    - name: Build
+      run: go build -o dorm .
+
+    # Chrome is part of the runner image.
+    - name: Run DORM under systemd
+      run: sudo CI=true bash .github/servermode/check.sh systemd
