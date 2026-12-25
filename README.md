@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://github.com/MrEx-Right/DORM/actions/workflows/go-ubuntu.yml"><img src="https://img.shields.io/github/actions/workflow/status/MrEx-Right/DORM/go-ubuntu.yml?branch=main&style=flat-square&labelColor=0A0C10&label=ubuntu" alt="Ubuntu build"></a>
   <a href="https://github.com/MrEx-Right/DORM/actions/workflows/go-windows.yml"><img src="https://img.shields.io/github/actions/workflow/status/MrEx-Right/DORM/go-windows.yml?branch=main&style=flat-square&labelColor=0A0C10&label=windows" alt="Windows build"></a>
+  <a href="https://github.com/MrEx-Right/DORM/actions/workflows/server-mode.yml"><img src="https://img.shields.io/github/actions/workflow/status/MrEx-Right/DORM/server-mode.yml?branch=main&style=flat-square&labelColor=0A0C10&label=server%20mode" alt="Server mode"></a>
   <a href="https://github.com/MrEx-Right/DORM/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/MrEx-Right/DORM/codeql.yml?branch=main&style=flat-square&labelColor=0A0C10&label=CodeQL" alt="CodeQL"></a>
   <img src="https://img.shields.io/badge/platform-linux%20%7C%20macos%20%7C%20windows-8B93A1?style=flat-square&labelColor=0A0C10" alt="Platforms">
 </p>
@@ -128,6 +129,17 @@ The script will:
 Double-click `DORM.exe`. A console window opens showing DORM's output. **Close that window to stop DORM.**
 
 > To rebuild (e.g. after pulling updates), run `build_windows.bat` again.
+
+### 🖥️ Server
+
+`dorm serve` runs DORM as a service: queued scans that do not need an open browser, automatic database updates, and a systemd unit or Docker image to run it with.
+
+```bash
+docker compose -f server/deploy/docker-compose.yml up -d --build
+ssh -L 8080:127.0.0.1:8080 user@your-server   # from your computer, then open http://localhost:8080
+```
+
+Setup, API and design: **[SERVER_MODE.md](SERVER_MODE.md)**.
 
 ---
 
