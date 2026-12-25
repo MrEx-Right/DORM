@@ -1,0 +1,27 @@
+# Docker Desktop (Windows, macOS): host networking is off there by default, so
+# the dashboard on the container's 127.0.0.1 cannot be reached. Add this file
+# to the server's one:
+#
+#   docker compose -f server/deploy/docker-compose.yml -f server/deploy/docker-compose.desktop.yml up -d --build
+#
+# "gateway" passes the port on and is published on your computer's 127.0.0.1
+# only. Meant for trying server mode out: other containers on this project's
+# own network can reach the dashboard.
+services:
+  # The network belongs to the gateway and DORM joins it, not the other way
+  # round: DORM can then restart after a crash without cutting the gateway off.
+  gateway:
+    image: alpine/socat:1.8.0.3
+    container_name: dorm-gateway
+    init: true
+    command: TCP-LISTEN:18080,fork,reuseaddr TCP:127.0.0.1:8080
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:18080"
+    cap_drop:
+      - ALL
+
+  dorm:
+    network_mode: service:gateway
+    depends_on:
+      - gateway

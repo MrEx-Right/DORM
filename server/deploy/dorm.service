@@ -1,0 +1,36 @@
+# DORM server mode under systemd. Installation: SERVER_MODE.md.
+#   /opt/dorm       the dorm binary, web/ and wordlists/ (read-only)
+#   /var/lib/dorm   database, CVE data, templates (created by StateDirectory)
+[Unit]
+Description=DORM security scanner (server mode)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=dorm
+Group=dorm
+WorkingDirectory=/opt/dorm
+ExecStart=/opt/dorm/dorm serve -port 8080 -data /var/lib/dorm
+Environment=HOME=/var/lib/dorm
+StateDirectory=dorm
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=10
+# A stopping server saves the running scan first (up to 30 s). Only DORM gets
+# the signal; Chrome processes it leaves are killed afterwards.
+KillMode=mixed
+TimeoutStopSec=45
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

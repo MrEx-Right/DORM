@@ -1,0 +1,32 @@
+# docker compose -f server/deploy/docker-compose.yml up -d --build
+#
+# Host networking on purpose: the dashboard listens on the server's own
+# 127.0.0.1 and nowhere else (it has no login yet), and scans leave from the
+# server's address with no NAT in between. Reach it through an SSH tunnel.
+name: dorm-server
+
+services:
+  dorm:
+    build:
+      context: ../..
+      dockerfile: server/deploy/Dockerfile
+    image: dorm-server
+    container_name: dorm-server
+    network_mode: host
+    restart: unless-stopped
+    # A stopping server saves the running scan first (up to 30 s).
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - dorm-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  dorm-data:

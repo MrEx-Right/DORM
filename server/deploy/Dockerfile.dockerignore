@@ -1,0 +1,21 @@
+# Only what the build needs: scan history, CVE data and local files stay out
+# of the image.
+*
+!go.mod
+!go.sum
+!*.go
+!analyzer
+!bypassers
+!cve
+!dom
+!models
+!nuclei
+!plugins
+!sci
+!server
+!sitemapper
+!templates
+!web
+!wordlists
+cve/cve_full.json*
+plugins/promptinjectionengine/synced_payloads.json
