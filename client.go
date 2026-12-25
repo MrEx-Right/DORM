@@ -6,12 +6,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"DORM/models"
+	"DORM/sitemapper"
+
+	"golang.org/x/net/idna"
 )
 
 // ==========================================
@@ -136,6 +140,7 @@ func targetsDORMItself(u *url.URL) bool {
 // run can be refused on its own.
 type scanRoute struct {
 	auth     string
+	login    *scanLogin
 	viaProxy bool
 	closed   *atomic.Bool    // set when the scan ends
 	base     *http.Transport // Traffic Morph's live identity
@@ -153,8 +158,8 @@ func (s *scanRoute) end() {
 func (s *scanRoute) forJob(p models.Policy) *jobRoute {
 	j := &jobRoute{policy: p, scanClosed: s.closed}
 	t := s.base
-	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
-	j.anon = &UARoundTripper{Proxied: t, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
+	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, Login: s.login, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
+	j.anon = &UARoundTripper{Proxied: t, Login: s.login, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
 	return j
 }
 
@@ -178,11 +183,14 @@ func (j *jobRoute) abandon()                         { j.done.Store(true) }
 // SetActiveClient builds the route for a new scan and makes its root-policy
 // client the active one (models.GetClient, the pre-scan crawlers). The
 // returned endScan closes it: call it when the scan finishes or is stopped.
-func SetActiveClient(auth string, proxyEnabled bool, proxyURLStr string, root models.Policy) (route *scanRoute, endScan func()) {
+// auth goes to hosts and their subdomains only; auth2 is the second test
+// account, which plugins send themselves.
+func SetActiveClient(auth, auth2 string, hosts []string, proxyEnabled bool, proxyURLStr string, root models.Policy) (route *scanRoute, endScan func()) {
 	proxyFunc := scanProxyFunc(proxyEnabled, proxyURLStr)
 	customTransport := newScanTransport(proxyFunc)
 	route = &scanRoute{
 		auth:     auth,
+		login:    newScanLogin(hosts, auth, auth2),
 		viaProxy: proxyFunc != nil,
 		closed:   new(atomic.Bool),
 		base:     customTransport,
@@ -218,10 +226,61 @@ func SetActiveClient(auth string, proxyEnabled bool, proxyURLStr string, root mo
 	return route, route.end
 }
 
+// scanLogin is what a scan logs in with, and the hosts that may see it.
+type scanLogin struct {
+	hosts   []string
+	headers [][2]string // name and value of each test account's header
+}
+
+func newScanLogin(hosts []string, accounts ...string) *scanLogin {
+	l := &scanLogin{}
+	for _, h := range hosts {
+		l.hosts = append(l.hosts, asciiHost(h))
+	}
+	for _, a := range accounts {
+		req := &http.Request{Header: http.Header{}}
+		models.SetAccount(req, a)
+		for k := range req.Header {
+			if v := req.Header.Get(k); v != "" {
+				l.headers = append(l.headers, [2]string{k, v})
+			}
+		}
+	}
+	return l
+}
+
+// allowed reports whether host is one of the scan's targets, its www twin or
+// a subdomain of it.
+func (l *scanLogin) allowed(host string) bool {
+	host = asciiHost(host)
+	return slices.ContainsFunc(l.hosts, func(t string) bool { return sitemapper.RelatedHost(t, host) })
+}
+
+// asciiHost is a host name as DNS has it: a target typed as "çiçek.com" is
+// the same site as the "xn--..." its redirects name.
+func asciiHost(h string) string {
+	if a, err := idna.Lookup.ToASCII(h); err == nil {
+		return a
+	}
+	return h
+}
+
+// strip takes the accounts off a request to a host that must not see them. A
+// plugin may have set them itself, and http.Client repeats custom headers
+// (X-Api-Key) when it follows a redirect to another site.
+func (l *scanLogin) strip(req *http.Request) {
+	for _, h := range l.headers {
+		if strings.Contains(req.Header.Get(h[0]), h[1]) {
+			req.Header.Del(h[0])
+		}
+	}
+}
+
 // --- PROXY MIDDLEWARE (The Brain) ---
 type UARoundTripper struct {
 	Proxied    http.RoundTripper
 	AuthHeader string
+	Login      *scanLogin     // who may see AuthHeader and the test accounts (nil = no login)
 	ViaProxy   bool           // for Traffic Morph telemetry only
 	Closed     *atomic.Bool   // the owning scan has ended: refuse (nil = never)
 	JobDone    *atomic.Bool   // the owning plugin run was abandoned: refuse (nil = never)
@@ -276,8 +335,11 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		req.Header.Set("User-Agent", ua)
 	}
 
-	// 3. Auth Injection (Cookie/Token)
-	if urt.AuthHeader != "" {
+	// 3. Auth Injection (Cookie/Token), for the scan's targets only: a
+	// redirect or a script on another host must not receive the login.
+	if urt.Login != nil && !urt.Login.allowed(req.URL.Hostname()) {
+		urt.Login.strip(req)
+	} else if urt.AuthHeader != "" {
 		// Splits the incoming data formatted as "Cookie: SESSID=..."
 		parts := strings.SplitN(urt.AuthHeader, ":", 2)
 		if len(parts) == 2 {

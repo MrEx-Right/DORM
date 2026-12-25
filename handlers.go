@@ -296,7 +296,14 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 
 	// Closing the scan route when this handler returns (DONE or STOP) stops
 	// plugins the engine abandoned at pluginTimeout from scanning on.
-	scanRoute, endScan := SetActiveClient(authHeader, proxyEnabled, proxyUrl, root)
+	auth2 := strings.TrimSpace(r.URL.Query().Get("auth2"))
+	var loginHosts []string // the login goes to the targets, never to other sites
+	for _, raw := range strings.Split(targetsParam, ",") {
+		if h, _, _ := splitScanTarget(raw); h != "" {
+			loginHosts = append(loginHosts, h)
+		}
+	}
+	scanRoute, endScan := SetActiveClient(authHeader, auth2, loginHosts, proxyEnabled, proxyUrl, root)
 	defer endScan()
 
 	// Opt-in: allow CloudStoragePlugin's anonymous PUT/write test. Off by
@@ -621,7 +628,7 @@ WaitLoop:
 	engine.Ctx = ctx        // PASS CONTEXT TO ENGINE
 	engine.Route = scanRoute
 	engine.Policy = root
-	engine.Accounts = [2]string{authHeader, strings.TrimSpace(r.URL.Query().Get("auth2"))}
+	engine.Accounts = [2]string{authHeader, auth2}
 	engine.Settings = DB.GetScanSettings()
 
 	// Every plugin in catalog order (catalog.go). Passive CVE is opt-in.
