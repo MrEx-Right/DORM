@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -187,50 +189,127 @@ func getLatestURLs() (fullURL, deltaURL string, publishedAt time.Time, err error
 	return fullURL, deltaURL, release.PublishedAt, nil
 }
 
+// maxDeltaDays is how many missed days are caught up with daily deltas
+// (a few MB each) before the full snapshot (some 700 MB) is fetched instead.
+const maxDeltaDays = 30
+
 // SyncFullDatabase downloads and loads the CVEProject nightly snapshot.
 // Blocks until complete; safe to call at startup.
 func SyncFullDatabase() {
-	_ = os.MkdirAll("cve", os.ModePerm)
+	if err := Sync(); err != nil {
+		fmt.Printf("[-] CVE Database: %v\n", err)
+	}
+}
+
+// Sync brings the local snapshot up to the latest CVEProject release and
+// loads it. When that fails, whatever is on disk is loaded and the error says
+// what went wrong.
+//
+// The file's modification time is the moment its content is complete up to:
+// the release a delta came from, or midnight of the day a full snapshot was
+// taken.
+func Sync() error {
+	_ = os.MkdirAll(filepath.Dir(FullDBFile), os.ModePerm)
 
 	fileInfo, err := os.Stat(FullDBFile)
 	hasLocal := err == nil
 
 	fullURL, deltaURL, publishedAt, err := getLatestURLs()
-	if err == nil && hasLocal {
-		if fileInfo.ModTime().After(publishedAt) {
-			fmt.Println("[+] CVE Database: Local snapshot is already up-to-date, loading from disk...")
-			loadFromDisk()
-			return
+	if err != nil {
+		apiErr := fmt.Errorf("GitHub release API: %w", err)
+		if hasLocal && loadFromDisk() == nil {
+			return apiErr // offline or rate limited: not a reason to fetch 700 MB again
 		}
-	} else if err != nil {
-		fmt.Printf("[-] CVE GitHub API failed: %v — probing known release timestamps...\n", err)
-		fullURL = probeSnapshotURL()
-	}
-
-	if hasLocal && deltaURL != "" {
-		fmt.Printf("[*] CVE Database: Downloading delta snapshot...\n    %s\n", deltaURL)
-		if err := downloadAndProcessDelta(deltaURL); err != nil {
-			fmt.Printf("[-] CVE Delta failed: %v. Falling back to full download...\n", err)
-		} else {
-			loadFromDisk()
-			return
+		fmt.Printf("[-] CVE Database: %v — probing known release timestamps...\n", apiErr)
+		fullURL, deltaURL, publishedAt = probeSnapshotURL(), "", time.Time{}
+	} else if hasLocal {
+		if !fileInfo.ModTime().Before(publishedAt) {
+			fmt.Println("[+] CVE Database: Local snapshot is already up-to-date, loading from disk...")
+			err := loadFromDisk()
+			if err == nil {
+				return nil
+			}
+			fmt.Printf("[-] CVE Database: %v. Downloading it again...\n", err)
+		} else if deltaURL != "" {
+			if urls := deltaChain(fileInfo.ModTime(), publishedAt, deltaURL); urls != nil {
+				err := downloadAndProcessDeltas(urls, publishedAt)
+				if err == nil {
+					return loadFromDisk()
+				}
+				fmt.Printf("[-] CVE Delta failed: %v. Falling back to full download...\n", err)
+			}
 		}
 	}
 
 	fmt.Printf("[*] CVE Database: Downloading nightly snapshot...\n    %s\n", fullURL)
 
 	if err := downloadAndProcess(fullURL); err != nil {
-		fmt.Printf("[-] CVE Snapshot failed: %v\n", err)
 		if hasLocal {
 			fmt.Println("[~] CVE Database: Loading previous snapshot as fallback...")
-			loadFromDisk()
+			_ = loadFromDisk()
 		} else {
 			fmt.Println("[~] CVE Database: No local snapshot available.")
 		}
-		return
+		return fmt.Errorf("snapshot failed: %w", err)
 	}
+	// The snapshot ends at midnight; today's changes are in the delta.
+	if deltaURL != "" {
+		if err := downloadAndProcessDeltas([]string{deltaURL}, publishedAt); err != nil {
+			fmt.Printf("[-] CVE Delta failed: %v. It is fetched again on the next sync.\n", err)
+		}
+	}
+	return loadFromDisk()
+}
 
-	loadFromDisk()
+// deltaChain lists the deltas that lead from a snapshot complete up to asOf
+// to the latest release. A delta only holds the changes since midnight UTC of
+// its own day, so each day in between needs its end-of-day delta: applying
+// only the latest one lost every CVE published on the days it skipped.
+// nil = too many days missed, download the full snapshot.
+func deltaChain(asOf, publishedAt time.Time, latest string) []string {
+	day := asOf.UTC().Truncate(24 * time.Hour)
+	last := releaseDay(latest)
+	if last.IsZero() {
+		last = publishedAt.UTC().Truncate(24 * time.Hour)
+	}
+	if last.Sub(day) > maxDeltaDays*24*time.Hour {
+		return nil
+	}
+	var urls []string
+	for ; day.Before(last); day = day.AddDate(0, 0, 1) {
+		d := day.Format("2006-01-02")
+		urls = append(urls, fmt.Sprintf(
+			"https://github.com/CVEProject/cvelistV5/releases/download/cve_%s_at_end_of_day/%s_delta_CVEs_at_end_of_day.zip", d, d))
+	}
+	return append(urls, latest)
+}
+
+var releaseDayRe = regexp.MustCompile(`/cve_(\d{4}-\d{2}-\d{2})_`)
+
+// releaseDay is the day (midnight UTC) in a release download URL.
+func releaseDay(u string) time.Time {
+	m := releaseDayRe.FindStringSubmatch(u)
+	if m == nil {
+		return time.Time{}
+	}
+	t, _ := time.Parse("2006-01-02", m[1])
+	return t
+}
+
+// writeSnapshot replaces the database file in one step, so a DORM closed in
+// the middle of it leaves the old file, not half of the new one (which would
+// count as up to date and never load). asOf becomes its modification time.
+func writeSnapshot(data []byte, asOf time.Time) error {
+	tmp := FullDBFile + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		return err
+	}
+	if !asOf.IsZero() {
+		if err := os.Chtimes(tmp, asOf, asOf); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmp, FullDBFile)
 }
 
 // --- Download & Process ---
@@ -248,21 +327,17 @@ func downloadAndProcess(zipURL string) error {
 		return fmt.Errorf("download failed with HTTP %d for URL: %s", resp.StatusCode, zipURL)
 	}
 
-	fmt.Println("[*] CVE Database: Reading ZIP into memory...")
-	zipData, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("read error: %v", err)
-	}
-	fmt.Printf("[*] CVE Database: Downloaded %.1f MB, parsing...\n", float64(len(zipData))/1024/1024)
-
-	zipReader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
-	if err != nil {
-		return fmt.Errorf("zip open error: %v", err)
-	}
-
-	records, err := processEntries(zipReader)
+	var records []models.LocalCVE
+	err = withZipFile(FullDBFile+".zip.part", resp.Body, func(zr *zip.Reader, size int64) error {
+		fmt.Printf("[*] CVE Database: Downloaded %.1f MB, parsing...\n", float64(size)/1024/1024)
+		records, err = processEntries(zr)
+		return err
+	})
 	if err != nil {
 		return err
+	}
+	if len(records) == 0 {
+		return fmt.Errorf("no CVE records in %s", zipURL)
 	}
 
 	fmt.Printf("[+] CVE Database: Parsed %d CVEs, writing to disk...\n", len(records))
@@ -270,40 +345,77 @@ func downloadAndProcess(zipURL string) error {
 	if err != nil {
 		return fmt.Errorf("marshal error: %v", err)
 	}
-	return os.WriteFile(FullDBFile, outBytes, 0644)
+	return writeSnapshot(outBytes, releaseDay(zipURL))
 }
 
-func downloadAndProcessDelta(zipURL string) error {
+// withZipFile writes r to a temporary file at path and opens it as a ZIP: the
+// full snapshot is some 700 MB, with an archive of the same size inside, too
+// much to hold in memory on a small server.
+func withZipFile(path string, r io.Reader, use func(zr *zip.Reader, size int64) error) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = f.Close()
+		_ = os.Remove(path)
+	}()
+	n, err := io.Copy(f, r)
+	if err != nil {
+		return fmt.Errorf("read error: %w", err)
+	}
+	zr, err := zip.NewReader(f, n)
+	if err != nil {
+		return fmt.Errorf("zip open error: %w", err)
+	}
+	return use(zr, n)
+}
+
+// downloadAndProcessDeltas applies the deltas to the local snapshot, oldest
+// first. Any failure leaves the snapshot as it was.
+func downloadAndProcessDeltas(urls []string, asOf time.Time) error {
+	var deltaRecords []models.LocalCVE
+	for _, u := range urls {
+		fmt.Printf("[*] CVE Database: Downloading delta snapshot...\n    %s\n", u)
+		recs, err := downloadDelta(u)
+		if err != nil {
+			return err
+		}
+		deltaRecords = append(deltaRecords, recs...)
+	}
+
+	fmt.Printf("[*] CVE Database: Parsed %d delta CVEs. Merging with local DB...\n", len(deltaRecords))
+	return mergeDelta(deltaRecords, asOf)
+}
+
+func downloadDelta(zipURL string) ([]models.LocalCVE, error) {
 	client := &http.Client{Timeout: 15 * time.Minute}
 
 	resp, err := client.Get(zipURL)
 	if err != nil {
-		return fmt.Errorf("network error: %v", err)
+		return nil, fmt.Errorf("network error: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("HTTP %d from GitHub", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d from GitHub", resp.StatusCode)
 	}
 
 	fmt.Println("[*] CVE Database: Reading delta ZIP into memory...")
 	zipData, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read error: %v", err)
+		return nil, fmt.Errorf("read error: %v", err)
 	}
 
 	zipReader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
-		return fmt.Errorf("zip open error: %v", err)
+		return nil, fmt.Errorf("zip open error: %v", err)
 	}
 
-	deltaRecords, err := processEntries(zipReader)
-	if err != nil {
-		return err
-	}
+	return processEntries(zipReader)
+}
 
-	fmt.Printf("[*] CVE Database: Parsed %d delta CVEs. Merging with local DB...\n", len(deltaRecords))
-
+func mergeDelta(deltaRecords []models.LocalCVE, asOf time.Time) error {
 	existingData, err := os.ReadFile(FullDBFile)
 	if err != nil {
 		return fmt.Errorf("failed to read local db for merge: %v", err)
@@ -337,12 +449,7 @@ func downloadAndProcessDelta(zipURL string) error {
 		return fmt.Errorf("marshal error: %v", err)
 	}
 
-	err = os.WriteFile(FullDBFile, outBytes, 0644)
-	if err == nil {
-		now := time.Now()
-		_ = os.Chtimes(FullDBFile, now, now)
-	}
-	return err
+	return writeSnapshot(outBytes, asOf)
 }
 
 func processEntries(zipReader *zip.Reader) ([]models.LocalCVE, error) {
@@ -363,17 +470,15 @@ func processEntries(zipReader *zip.Reader) ([]models.LocalCVE, error) {
 			if err != nil {
 				continue
 			}
-			innerData, err := io.ReadAll(rc)
+			err = withZipFile(FullDBFile+".inner.zip.part", rc, func(zr *zip.Reader, _ int64) error {
+				inner, err := processEntries(zr)
+				records = append(records, inner...)
+				return err
+			})
 			_ = rc.Close()
 			if err != nil {
-				continue
+				return nil, fmt.Errorf("%s: %w", f.Name, err)
 			}
-			innerReader, err := zip.NewReader(bytes.NewReader(innerData), int64(len(innerData)))
-			if err != nil {
-				continue
-			}
-			inner, _ := processEntries(innerReader)
-			records = append(records, inner...)
 			continue
 		}
 
@@ -584,17 +689,15 @@ func extractProductHint(desc string) string {
 
 // --- Load from Disk + Build Index ---
 
-func loadFromDisk() {
+func loadFromDisk() error {
 	data, err := os.ReadFile(FullDBFile)
 	if err != nil {
-		fmt.Printf("[-] CVE Database: Cannot read %s: %v\n", FullDBFile, err)
-		return
+		return fmt.Errorf("cannot read %s: %w", FullDBFile, err)
 	}
 
 	var records []models.LocalCVE
 	if err := json.Unmarshal(data, &records); err != nil {
-		fmt.Printf("[-] CVE Database: JSON parse error: %v\n", err)
-		return
+		return fmt.Errorf("%s is damaged: %w", FullDBFile, err)
 	}
 
 	index := make(map[string][]int, len(records)*2)
@@ -612,6 +715,7 @@ func loadFromDisk() {
 	indexMu.Unlock()
 
 	fmt.Printf("[+] CVE Database: %d CVEs ready in RAM (product index: %d keys).\n", len(records), len(index))
+	return nil
 }
 
 // --- Search ---
