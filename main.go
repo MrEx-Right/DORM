@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const dormVersion = "v2.0.0"
+const dormVersion = "v2.1.0"
 
 // main runs DORM on the desktop. "dorm serve" runs it as a server instead
 // (serve.go and the server package); both use the three functions below.

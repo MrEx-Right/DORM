@@ -48,7 +48,7 @@ const morphAnalyzerPort = "8081" // analyzer.StartAnalyzer("8081") in main.go
 
 // morphPlainUA is the User-Agent while Traffic Morph is off: one fixed,
 // self-identifying value instead of a browser persona.
-const morphPlainUA = "Mozilla/5.0 (compatible; DORM-Security-Scanner/2.0)"
+const morphPlainUA = "Mozilla/5.0 (compatible; DORM-Security-Scanner/2.1)"
 
 var morph = struct {
 	mu sync.Mutex

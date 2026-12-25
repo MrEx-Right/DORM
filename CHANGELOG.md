@@ -2,6 +2,47 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.1.0] - 2026-12-25
+### 🖥️ Server Mode: DORM as a Service With a Scan Queue; the Analyzer Proxy Is No Longer Open to the Network; CVE Updates No Longer Skip Days
+
+`dorm serve` runs DORM on a server around the clock. It is a separate module (`server/`) on top of the engine: started without arguments, DORM is the desktop application it was. Setup and design are in [SERVER_MODE.md](SERVER_MODE.md). This release also closes a hole in the analyzer proxy that affects v2.0.0 on the desktop.
+
+---
+
+#### 🔒 Security: The Analyzer Proxy Was Open to the Network (`analyzer/analyzer.go`, `main.go`)
+- **Root cause:** the proxy on port 8081 listened on every interface, without a login, and connected wherever it was told, including to DORM itself. The dashboard's guard only answers requests that name localhost, and a request sent through the proxy does. Anyone who could reach port 8081 could read the scan history and start scans, or use the machine as an open proxy.
+- The dashboard and the proxy now listen on `127.0.0.1` and `[::1]` only, and the proxy refuses connections to DORM's own two ports. The check is on the address being dialed, so a host name that resolves to `127.0.0.1` is refused as well, over plain HTTP and CONNECT.
+- **Changed:** another device (a phone, a virtual machine) can no longer use the analyzer as its proxy, and publishing port 8080 of a container that runs desktop DORM no longer works.
+
+#### 🔒 Security: A Scan's Login Was Sent to Other Sites (`client.go`, `handlers.go`)
+- **Root cause:** the header from Auth Options was put on every request of the scan, whatever host it went to, including each hop of a redirect. A target that redirected elsewhere handed the session to that site, and the Secret Harvester sent it to every CDN a page loads scripts from.
+- The login now goes to the scan's targets, their www twin and their subdomains only. Both test accounts are also taken off a request to any other host when a plugin set them itself, or when a redirect repeated a custom header such as `X-Api-Key`.
+- **Changed:** a target that redirects to a different domain (`example.com` to `example.net`) is no longer logged in there. Add that domain as a target.
+
+#### 🔒 Security: A Target Could Exhaust the Scanner's Memory (`client.go`)
+- **Root cause:** more than twenty plugins read a response to its end, and gzip is unpacked on the way: an answer of some 600 KB took up 2 GB.
+- The scan route now ends every response body after 10 MB, unpacked, so the cap also covers plugins that set none themselves.
+
+#### 🖥️ Server Mode (`server/`, `serve.go`)
+- **Queue:** scans run one after the other instead of the new one cancelling the old one, and waiting scans survive a restart. A scan goes on when the browser is closed; the queue panel in the dashboard opens its live view again, from the first finding.
+- **Nothing is lost:** a running scan's findings are written to the history every 2 seconds. Stopping the service stops the scan and saves it; after a crash the scan is listed as interrupted, with what it had found.
+- **Updates:** the CVE database, Nuclei templates and prompt injection payloads are refreshed daily, between scans, never under a running one. The first scan waits for them.
+- **Operation:** a Docker image, Compose files (one more for trying it on Docker Desktop) and a systemd unit are in `server/deploy/`; `/healthz` and `dorm serve -health` report the server's state; `-data` keeps everything DORM writes in one folder.
+- There is no login yet, so the server answers on its own `127.0.0.1` only and is used through an SSH tunnel.
+
+#### 🗓️ CVE Updates Skipped Days (`cve/sync.go`)
+- **Root cause:** a CVEProject delta holds the changes since midnight of its own day. DORM applied only the latest one, whatever the age of the local database, and then marked it as current: every CVE published on the days in between was missing for good.
+- Each missed day's delta is now applied in order; after more than 30 days the full snapshot is downloaded. A database from before this release may still have such gaps: delete `cve/cve_full.json` once to download it in full.
+- The database file is replaced in one step. Closing DORM while it was being written left half a file that counted as current and never loaded; a damaged file is now downloaded again.
+- The full snapshot (some 700 MB, with a second archive of that size inside) is unpacked from disk instead of being held in memory twice.
+- When GitHub's API cannot be reached, the local database is used at once instead of after a search for a 700 MB download.
+
+#### 🔧 CI (`.github/`)
+- New `Server Mode` workflow on push and PR. `docker-check` builds the image and runs the Compose file; `server-test` installs the binary with the systemd unit on a plain Linux machine.
+- Both check that DORM scans with a working Chrome, answers on its own machine only, and keeps the findings and the queue when it is stopped or killed during a scan.
+
+---
+
 ## [v2.0.0] - 2026-12-23
 ### ⚙️ Engine Rework: Plugin Runs With Their Own Context, Parallel Requests and Time Limits; One Plugin Catalog (45 Plugins Were Skipped in Every Dashboard Scan); Scans Can No Longer Reach DORM's Own API
 
