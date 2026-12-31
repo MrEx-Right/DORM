@@ -75,6 +75,9 @@ The takeover check now looks at DNS and at every subdomain it can find. The Prox
 - The copies on disk are now loaded first, and a download makes way for a waiting scan. An update put off for a day runs before the next scan. The very first scan still waits, as it would miss findings without the data.
 - **On the desktop too:** when the small daily CVE update breaks off, DORM keeps its data and tries again later instead of downloading all 700 MB.
 
+#### 🩹 One Failed Chrome Start Lost the DOM Crawler (`dom/session.go`)
+- When Chrome crashed or did not answer while it started, the scan went on without the DOM crawler. The start is now tried once more.
+
 #### ⏳ `go run .` Says What It Is Doing (`buildnote/`, `buildnote.go`, `main.go`)
 - Go prints nothing while it compiles, which takes minutes the first time. A note now appears during the build, and DORM prints a line as soon as it runs and while it checks and loads the CVE database.
 - Without a C compiler the build stops within seconds and says to install gcc. The README lists it as a requirement.

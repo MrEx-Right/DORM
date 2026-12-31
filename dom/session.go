@@ -2,7 +2,9 @@ package dom
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 
 	"github.com/chromedp/chromedp"
 )
@@ -18,6 +20,10 @@ type Session struct {
 
 // NewSession starts a headless Chrome instance using chromedp.
 // Returns an error if Chrome/Chromium cannot be found on the system.
+//
+// A start that fails is tried once more: on a busy machine Chrome can crash
+// or miss chromedp's 30-second limit while it loads from disk, and without a
+// browser the whole scan goes on without the DOM crawler.
 //
 // Callers MUST call session.Close() to release the browser process.
 func NewSession(ctx context.Context, cfg DOMConfig) (*Session, error) {
@@ -47,6 +53,15 @@ func NewSession(ctx context.Context, cfg DOMConfig) (*Session, error) {
 		opts = append(opts, chromedp.UserAgent(cfg.UserAgent))
 	}
 
+	s, err := startSession(ctx, cfg, opts)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, exec.ErrNotFound) {
+		fmt.Printf("[DOM-Crawler] %v; trying once more\n", err)
+		s, err = startSession(ctx, cfg, opts)
+	}
+	return s, err
+}
+
+func startSession(ctx context.Context, cfg DOMConfig, opts []chromedp.ExecAllocatorOption) (*Session, error) {
 	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
 
 	// Verify the browser can start with a tiny smoke-test context.
@@ -55,7 +70,7 @@ func NewSession(ctx context.Context, cfg DOMConfig) (*Session, error) {
 	// block for a long time waiting for the OS process to report as exited
 	// on some Chrome builds, even though the CDP session itself already
 	// closed cleanly. Never await that synchronously here — it would stall
-	// NewSession's return (and therefore the whole crawl) for no benefit.
+	// the return (and therefore the whole crawl) for no benefit.
 	smokeCtx, smokeCancel := chromedp.NewContext(allocCtx)
 	if err := chromedp.Do(smokeCtx); err != nil {
 		go smokeCancel()
