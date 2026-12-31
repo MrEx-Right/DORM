@@ -2,7 +2,7 @@ package analyzer
 
 import (
 	"DORM/models"
-	"bytes"
+	"DORM/traffic"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -42,6 +42,9 @@ func proxyDialer() *net.Dialer {
 	return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: refuseOwnPorts}
 }
 
+// proxySource names this proxy's requests on the Proxy page.
+var proxySource = traffic.Source{Plugin: "Analyzer proxy (8081)"}
+
 // OnVulnFound is a callback to report vulnerabilities to the main engine
 var OnVulnFound func(*models.Vulnerability)
 
@@ -63,10 +66,9 @@ func NewProxyHandler() *ProxyHandler {
 }
 
 func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// HTTPS: Go's transport (and any browser) sends CONNECT host:443 to an
-	// HTTP proxy and runs TLS end to end inside the tunnel. Rejecting it broke
-	// every HTTPS scan request routed through the analyzer (the default
-	// route), so tunnel it blind: the bytes are relayed, not inspected.
+	// HTTPS: a browser sends CONNECT host:443 to an HTTP proxy and runs TLS
+	// end to end inside the tunnel: the bytes are relayed, not inspected.
+	// DORM's own scans do not come through here (client.go, scanProxyFunc).
 	if r.Method == http.MethodConnect {
 		p.tunnel(w, r)
 		return
@@ -194,23 +196,14 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	outReq.RequestURI = "" // RequestURI must be empty for client requests
 
 	// Forward the request to the actual destination
-	resp, err := p.transport.RoundTrip(outReq)
+	resp, err := traffic.RoundTrip(p.transport, outReq, proxySource, func(resp *http.Response, body []byte) {
+		AnalyzeResponse(r, resp, body)
+	})
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Proxy Error: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	// 2. Intercept Response Body (Max 5MB to avoid memory exhaustion)
-	var bodyBytes []byte
-	const maxBodySize = 5 * 1024 * 1024
-	bodyBytes, _ = io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
-
-	// Restore the body so it can be copied to the client
-	resp.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-
-	// 3. Analyze the Response (Passive Vulnerability Detection)
-	AnalyzeResponse(r, resp, bodyBytes)
 
 	// Copy original headers back to the client
 	for key, values := range resp.Header {
@@ -220,10 +213,26 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 
-	// Write the intercepted body, then stream any remaining parts
-	_, _ = w.Write(bodyBytes)
-	if resp.Body != nil {
-		_, _ = io.Copy(w, resp.Body)
+	// Hand the body on as it arrives; reading it to the end also records and
+	// analyzes it (see traffic.RoundTrip).
+	flush := http.NewResponseController(w).Flush
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = flush()
+		}
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			// The answer broke off: so must the client's, or it would take
+			// the part it has for the whole.
+			panic(http.ErrAbortHandler)
+		}
 	}
 }
 
@@ -245,11 +254,15 @@ func (p *ProxyHandler) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Proxy Error: connection cannot be hijacked", http.StatusInternalServerError)
 		return
 	}
+	done := traffic.Tunnel(host, proxySource)
 	upstream, err := proxyDialer().Dial("tcp", host)
 	if err != nil {
+		done(0, err)
 		http.Error(w, fmt.Sprintf("Proxy Error: %v", err), http.StatusBadGateway)
 		return
 	}
+	var received int64
+	defer func() { done(received, nil) }()
 	client, buf, err := hj.Hijack()
 	if err != nil {
 		_ = upstream.Close()
@@ -272,7 +285,7 @@ func (p *ProxyHandler) tunnel(w http.ResponseWriter, r *http.Request) {
 	}()
 	// The target closing (or failing) ends the tunnel. Closing both sides
 	// also unblocks the copy above when a keep-alive client never closes.
-	_, _ = io.Copy(client, upstream)
+	received, _ = io.Copy(client, upstream)
 	_ = client.Close()
 	_ = upstream.Close()
 }

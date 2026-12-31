@@ -2,7 +2,9 @@ package plugins
 
 import (
 	"DORM/models"
+	"DORM/traffic"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -232,12 +234,21 @@ func bruteSSH(rc *models.RunContext, target models.ScanTarget) *models.Vulnerabi
 				HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 				Timeout:         2 * time.Second,
 			}
-			if !rc.Sleep() {
+			// The Proxy page can only show this connection's encrypted
+			// bytes, so the attempt and its result are noted.
+			addr := net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port))
+			conn, err := rc.DialTimeout("tcp", addr, cfg.Timeout)
+			if err != nil {
 				return
 			}
-			client, err := ssh.Dial("tcp", net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port)), cfg)
-			if err == nil {
-				_ = client.Close()
+			traffic.Note(conn, fmt.Sprintf("SSH login as %q with password %q", user, pass))
+			defer func() { _ = conn.Close() }()
+			c, chans, reqs, err := ssh.NewClientConn(leaveOpen{conn}, addr, cfg)
+			if err != nil {
+				traffic.Note(conn, "login failed: "+err.Error())
+			} else {
+				traffic.Note(conn, "login accepted")
+				_ = ssh.NewClient(c, chans, reqs).Close()
 				select {
 				case found <- result{fmt.Sprintf("User: '%s'  Pass: '%s'", user, pass)}:
 					stopOnce.Do(func() { close(stop) })
@@ -265,17 +276,25 @@ func bruteSSH(rc *models.RunContext, target models.ScanTarget) *models.Vulnerabi
 	return nil
 }
 
+// leaveOpen keeps the SSH library from closing the connection when a login
+// fails, so the result can still be noted on it. bruteSSH closes it.
+type leaveOpen struct{ net.Conn }
+
+func (leaveOpen) Close() error { return nil }
+
 // ── FTP Brute Force ───────────────────────────────────────────────────────────
 
 func bruteFTP(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	for _, c := range getCredsList() {
-		if !rc.Sleep() {
-			return nil
-		}
 		conn, err := ftp.Dial(
 			net.JoinHostPort(target.IP, fmt.Sprintf("%d", target.Port)),
-			ftp.DialWithTimeout(2*time.Second),
+			ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+				return rc.DialTimeout(network, address, 2*time.Second)
+			}),
 		)
+		if errors.Is(err, models.ErrRunDone) {
+			return nil
+		}
 		if err != nil {
 			continue
 		}
