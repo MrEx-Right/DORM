@@ -58,7 +58,13 @@ type Deps struct {
 type Update struct {
 	Name  string
 	Every time.Duration
-	Run   func() error
+
+	// Load puts the copy on disk in use. When it returns nil a scan does not
+	// need Run first: Run is then put off while scans wait. Optional.
+	Load func() error
+	// Run fetches the latest data and puts it in use. It ends early, with an
+	// error and the old data still in use, when ctx is done.
+	Run func(ctx context.Context) error
 }
 
 const (

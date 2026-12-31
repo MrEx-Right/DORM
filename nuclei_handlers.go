@@ -2,6 +2,7 @@ package main
 
 import (
 	"DORM/nuclei"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +89,7 @@ func handleNucleiSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		if err := nuclei.Sync(); err != nil && !errors.Is(err, nuclei.ErrSyncRunning) {
+		if err := nuclei.Sync(context.Background()); err != nil && !errors.Is(err, nuclei.ErrSyncRunning) {
 			fmt.Printf("[Nuclei] Template sync failed: %v\n", err)
 		}
 	}()

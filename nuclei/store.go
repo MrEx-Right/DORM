@@ -2,6 +2,7 @@ package nuclei
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +75,7 @@ func Start() {
 		Reload()
 		st := readState()
 		if st.Version == "" || time.Since(st.CheckedAt) > checkInterval {
-			if err := Sync(); err != nil {
+			if err := Sync(context.Background()); err != nil {
 				fmt.Printf("[Nuclei] Template sync failed: %v\n", err)
 			}
 		}
@@ -141,8 +142,8 @@ func setProgress(p string, err error) {
 var ErrSyncRunning = errors.New("a template sync is already running")
 
 // Sync downloads the latest nuclei-templates release if it is newer than
-// the one on disk, swaps it in and reloads.
-func Sync() (err error) {
+// the one on disk, swaps it in and reloads. ctx ends the download.
+func Sync(ctx context.Context) (err error) {
 	if !syncing.CompareAndSwap(false, true) {
 		return ErrSyncRunning
 	}
@@ -152,7 +153,7 @@ func Sync() (err error) {
 	client := &http.Client{Timeout: 10 * time.Minute, Transport: models.BackgroundRoundTripper()}
 
 	setProgress("Checking the latest release", nil)
-	tag, zipURL, err := latestRelease(client)
+	tag, zipURL, err := latestRelease(ctx, client)
 	if err != nil {
 		return err
 	}
@@ -178,7 +179,7 @@ func Sync() (err error) {
 	}
 	part := archive + ".part"
 	defer func() { _ = os.Remove(part) }()
-	if err := download(client, zipURL, part); err != nil {
+	if err := download(ctx, client, zipURL, part); err != nil {
 		return err
 	}
 	if err := checkArchive(part); err != nil {
@@ -195,8 +196,8 @@ func Sync() (err error) {
 	return nil
 }
 
-func latestRelease(c *http.Client) (tag, zipURL string, err error) {
-	req, _ := http.NewRequest(http.MethodGet, releaseAPI, nil)
+func latestRelease(ctx context.Context, c *http.Client) (tag, zipURL string, err error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, releaseAPI, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "DORM-template-sync")
 	resp, err := c.Do(req)
@@ -220,8 +221,8 @@ func latestRelease(c *http.Client) (tag, zipURL string, err error) {
 	return rel.TagName, rel.ZipballURL, nil
 }
 
-func download(c *http.Client, u, dst string) error {
-	req, _ := http.NewRequest(http.MethodGet, u, nil)
+func download(ctx context.Context, c *http.Client, u, dst string) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	req.Header.Set("User-Agent", "DORM-template-sync")
 	resp, err := c.Do(req)
 	if err != nil {

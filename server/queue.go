@@ -32,6 +32,8 @@ const (
 	keepJobs    = 200 // finished jobs kept in the list; their results stay in the scan history
 	saveEvery   = 2 * time.Second
 	updateRetry = time.Hour
+	// updateOverdue is how long scans may put an update off.
+	updateOverdue = 24 * time.Hour
 )
 
 // Job is one queued scan: a row of the server_jobs table.
@@ -99,9 +101,17 @@ type Queue struct {
 
 type updateState struct {
 	Update
+	ready   bool // its data is loaded: scans can run without waiting for it
 	due     time.Time
 	lastRun time.Time
 	lastErr string
+}
+
+// mayWait reports whether a waiting scan goes before the update. An update
+// put off for a day has its turn before the next scan, so a queue that never
+// empties does not leave the data to age.
+func (u *updateState) mayWait() bool {
+	return u.ready && time.Since(u.due) < updateOverdue
 }
 
 var (
@@ -117,7 +127,7 @@ func newQueue(db *gorm.DB, d Deps) (*Queue, error) {
 	}
 	q := &Queue{db: db, deps: d, wake: make(chan struct{}, 1), closed: make(chan struct{})}
 	for _, u := range d.Updates {
-		q.updates = append(q.updates, updateState{Update: u}) // due at once
+		q.updates = append(q.updates, updateState{Update: u, due: time.Now()})
 	}
 
 	// A scan that was running when the process died is not started again by
@@ -249,9 +259,11 @@ func (q *Queue) stop(l *liveJob) {
 }
 
 // run is the server's only worker. Updates and scans take turns, so a scan
-// never sees the CVE index or the templates change under it, and the first
-// scan waits until they are loaded instead of missing their findings.
+// never sees the CVE index or the templates change under it. The first scan
+// waits until they are loaded instead of missing their findings, but not for
+// a newer version of what is on disk: that download makes way for it.
 func (q *Queue) run(ctx context.Context) {
+	q.loadAll()
 	for ctx.Err() == nil {
 		i, wait := q.dueUpdate()
 		if i >= 0 {
@@ -272,14 +284,38 @@ func (q *Queue) run(ctx context.Context) {
 	}
 }
 
+// loadAll puts the data that earlier runs left on disk in use.
+func (q *Queue) loadAll() {
+	for i := range q.updates {
+		u := &q.updates[i]
+		if u.Load == nil {
+			continue
+		}
+		q.mu.Lock()
+		q.updating = u.Name
+		q.mu.Unlock()
+		err := u.Load()
+		if err != nil {
+			log.Printf("[Server] %s: nothing on disk to start with (%v)", u.Name, err)
+		}
+		q.mu.Lock()
+		q.updating, u.ready = "", err == nil
+		q.mu.Unlock()
+	}
+}
+
 // dueUpdate returns the update to run now, or -1 and the time until the next.
 func (q *Queue) dueUpdate() (int, time.Duration) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	wait := time.Hour
-	for i, u := range q.updates {
+	for i := range q.updates {
+		u := &q.updates[i]
 		left := time.Until(u.due)
 		if left <= 0 {
+			if len(q.waiting) > 0 && u.mayWait() {
+				continue
+			}
 			return i, 0
 		}
 		wait = min(wait, left)
@@ -294,6 +330,8 @@ func (q *Queue) runUpdate(ctx context.Context, i int) {
 	q.mu.Unlock()
 	log.Printf("[Server] Updating: %s", u.Name)
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		defer func() {
@@ -301,13 +339,25 @@ func (q *Queue) runUpdate(ctx context.Context, i int) {
 				done <- fmt.Errorf("panic: %v", r)
 			}
 		}()
-		done <- u.Run()
+		done <- u.Run(runCtx)
 	}()
 	var err error
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		return // updates replace their files in one step: leaving here is safe
+	putOff := false
+wait:
+	for {
+		select {
+		case err = <-done:
+			break wait
+		case <-ctx.Done():
+			return // updates replace their files in one step: leaving here is safe
+		case <-q.wake:
+			q.mu.Lock()
+			if len(q.waiting) > 0 && q.updates[i].mayWait() {
+				putOff = true
+				cancel()
+			}
+			q.mu.Unlock()
+		}
 	}
 
 	now := time.Now()
@@ -315,8 +365,14 @@ func (q *Queue) runUpdate(ctx context.Context, i int) {
 	defer q.mu.Unlock()
 	q.updating = ""
 	st := &q.updates[i]
+	if err != nil && putOff {
+		log.Printf("[Server] Update put off: %s: a scan is waiting", u.Name)
+		return // still due
+	}
 	st.lastRun, st.lastErr, st.due = now, "", now.Add(u.Every)
-	if err != nil {
+	if err == nil {
+		st.ready = true
+	} else {
 		st.lastErr = err.Error()
 		st.due = now.Add(min(updateRetry, u.Every))
 		log.Printf("[Server] Update failed: %s: %v; next try at %s", u.Name, err, st.due.Format(time.TimeOnly))

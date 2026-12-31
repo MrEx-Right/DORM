@@ -7,7 +7,9 @@ import (
 	"DORM/models"
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,6 +75,9 @@ var (
 	MemoryDB     []models.LocalCVE
 	productIndex map[string][]int
 	indexMu      sync.RWMutex
+
+	loadMu sync.Mutex
+	loaded os.FileInfo // the file MemoryDB came from
 )
 
 // --- URL Builder ---
@@ -125,6 +130,15 @@ func probeSnapshotURL() string {
 	)
 }
 
+// get is http.Get with a time limit for the whole answer.
+func get(ctx context.Context, limit time.Duration, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return (&http.Client{Timeout: limit}).Do(req)
+}
+
 type githubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 	Assets []struct {
@@ -133,9 +147,8 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
-func getLatestURLs() (fullURL, deltaURL string, publishedAt time.Time, err error) {
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get("https://api.github.com/repos/CVEProject/cvelistV5/releases/latest")
+func getLatestURLs(ctx context.Context) (fullURL, deltaURL string, publishedAt time.Time, err error) {
+	resp, err := get(ctx, 15*time.Second, "https://api.github.com/repos/CVEProject/cvelistV5/releases/latest")
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
@@ -196,45 +209,54 @@ const maxDeltaDays = 30
 // SyncFullDatabase downloads and loads the CVEProject nightly snapshot.
 // Blocks until complete; safe to call at startup.
 func SyncFullDatabase() {
-	if err := Sync(); err != nil {
+	if err := Sync(context.Background()); err != nil {
 		fmt.Printf("[-] CVE Database: %v\n", err)
 	}
 }
 
 // Sync brings the local snapshot up to the latest CVEProject release and
 // loads it. When that fails, whatever is on disk is loaded and the error says
-// what went wrong.
+// what went wrong. ctx ends the downloads.
 //
 // The file's modification time is the moment its content is complete up to:
 // the release a delta came from, or midnight of the day a full snapshot was
 // taken.
-func Sync() error {
+func Sync(ctx context.Context) error {
 	_ = os.MkdirAll(filepath.Dir(FullDBFile), os.ModePerm)
 
 	fileInfo, err := os.Stat(FullDBFile)
 	hasLocal := err == nil
 
-	fullURL, deltaURL, publishedAt, err := getLatestURLs()
+	fmt.Println("[*] CVE Database: Checking for updates...")
+	fullURL, deltaURL, publishedAt, err := getLatestURLs(ctx)
 	if err != nil {
 		apiErr := fmt.Errorf("GitHub release API: %w", err)
-		if hasLocal && loadFromDisk() == nil {
+		if hasLocal && Load() == nil {
 			return apiErr // offline or rate limited: not a reason to fetch 700 MB again
+		}
+		if ctx.Err() != nil {
+			return apiErr
 		}
 		fmt.Printf("[-] CVE Database: %v — probing known release timestamps...\n", apiErr)
 		fullURL, deltaURL, publishedAt = probeSnapshotURL(), "", time.Time{}
 	} else if hasLocal {
 		if !fileInfo.ModTime().Before(publishedAt) {
-			fmt.Println("[+] CVE Database: Local snapshot is already up-to-date, loading from disk...")
-			err := loadFromDisk()
+			fmt.Println("[+] CVE Database: Local snapshot is up-to-date.")
+			err := Load()
 			if err == nil {
 				return nil
 			}
 			fmt.Printf("[-] CVE Database: %v. Downloading it again...\n", err)
 		} else if deltaURL != "" {
 			if urls := deltaChain(fileInfo.ModTime(), publishedAt, deltaURL); urls != nil {
-				err := downloadAndProcessDeltas(urls, publishedAt)
+				err := downloadAndProcessDeltas(ctx, urls, publishedAt)
 				if err == nil {
-					return loadFromDisk()
+					return Load()
+				}
+				// A line that broke off a few MB does not carry 700: keep
+				// what is here and try the deltas again later.
+				if errors.Is(err, errDownload) && Load() == nil {
+					return fmt.Errorf("delta: %w", err)
 				}
 				fmt.Printf("[-] CVE Delta failed: %v. Falling back to full download...\n", err)
 			}
@@ -243,10 +265,10 @@ func Sync() error {
 
 	fmt.Printf("[*] CVE Database: Downloading nightly snapshot...\n    %s\n", fullURL)
 
-	if err := downloadAndProcess(fullURL); err != nil {
+	if err := downloadAndProcess(ctx, fullURL); err != nil {
 		if hasLocal {
-			fmt.Println("[~] CVE Database: Loading previous snapshot as fallback...")
-			_ = loadFromDisk()
+			fmt.Println("[~] CVE Database: Keeping the previous snapshot...")
+			_ = Load()
 		} else {
 			fmt.Println("[~] CVE Database: No local snapshot available.")
 		}
@@ -254,11 +276,11 @@ func Sync() error {
 	}
 	// The snapshot ends at midnight; today's changes are in the delta.
 	if deltaURL != "" {
-		if err := downloadAndProcessDeltas([]string{deltaURL}, publishedAt); err != nil {
+		if err := downloadAndProcessDeltas(ctx, []string{deltaURL}, publishedAt); err != nil {
 			fmt.Printf("[-] CVE Delta failed: %v. It is fetched again on the next sync.\n", err)
 		}
 	}
-	return loadFromDisk()
+	return Load()
 }
 
 // deltaChain lists the deltas that lead from a snapshot complete up to asOf
@@ -314,10 +336,8 @@ func writeSnapshot(data []byte, asOf time.Time) error {
 
 // --- Download & Process ---
 
-func downloadAndProcess(zipURL string) error {
-	client := &http.Client{Timeout: 15 * time.Minute}
-
-	resp, err := client.Get(zipURL)
+func downloadAndProcess(ctx context.Context, zipURL string) error {
+	resp, err := get(ctx, 15*time.Minute, zipURL)
 	if err != nil {
 		return fmt.Errorf("network error: %v", err)
 	}
@@ -373,11 +393,11 @@ func withZipFile(path string, r io.Reader, use func(zr *zip.Reader, size int64) 
 
 // downloadAndProcessDeltas applies the deltas to the local snapshot, oldest
 // first. Any failure leaves the snapshot as it was.
-func downloadAndProcessDeltas(urls []string, asOf time.Time) error {
+func downloadAndProcessDeltas(ctx context.Context, urls []string, asOf time.Time) error {
 	var deltaRecords []models.LocalCVE
 	for _, u := range urls {
 		fmt.Printf("[*] CVE Database: Downloading delta snapshot...\n    %s\n", u)
-		recs, err := downloadDelta(u)
+		recs, err := downloadDelta(ctx, u)
 		if err != nil {
 			return err
 		}
@@ -388,23 +408,29 @@ func downloadAndProcessDeltas(urls []string, asOf time.Time) error {
 	return mergeDelta(deltaRecords, asOf)
 }
 
-func downloadDelta(zipURL string) ([]models.LocalCVE, error) {
-	client := &http.Client{Timeout: 15 * time.Minute}
+// errDownload is a delta the network did not deliver, as opposed to one that
+// does not exist or cannot be used.
+var errDownload = errors.New("download error")
 
-	resp, err := client.Get(zipURL)
+func downloadDelta(ctx context.Context, zipURL string) ([]models.LocalCVE, error) {
+	resp, err := get(ctx, 15*time.Minute, zipURL)
 	if err != nil {
-		return nil, fmt.Errorf("network error: %v", err)
+		return nil, fmt.Errorf("%w: %v", errDownload, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d from GitHub", resp.StatusCode)
+		err := fmt.Errorf("HTTP %d from GitHub", resp.StatusCode)
+		if resp.StatusCode != http.StatusNotFound {
+			err = fmt.Errorf("%w: %v", errDownload, err)
+		}
+		return nil, err
 	}
 
 	fmt.Println("[*] CVE Database: Reading delta ZIP into memory...")
 	zipData, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("read error: %v", err)
+		return nil, fmt.Errorf("%w: %v", errDownload, err)
 	}
 
 	zipReader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
@@ -689,7 +715,26 @@ func extractProductHint(desc string) string {
 
 // --- Load from Disk + Build Index ---
 
+// Load puts the snapshot on disk in use, unless it already is.
+func Load() error {
+	fi, err := os.Stat(FullDBFile)
+	if err != nil {
+		return err
+	}
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	if loaded != nil && os.SameFile(loaded, fi) && loaded.ModTime().Equal(fi.ModTime()) && loaded.Size() == fi.Size() {
+		return nil
+	}
+	if err := loadFromDisk(); err != nil {
+		return err
+	}
+	loaded = fi
+	return nil
+}
+
 func loadFromDisk() error {
+	fmt.Println("[*] CVE Database: Loading...")
 	data, err := os.ReadFile(FullDBFile)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", FullDBFile, err)

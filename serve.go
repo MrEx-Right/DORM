@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -36,9 +38,10 @@ func runServer(args []string) int {
 		SavePartial: savePartialScan,
 		ScanStatus:  scanStatus,
 		Updates: []server.Update{
-			{Name: "CVE database", Every: 24 * time.Hour, Run: cve.Sync},
-			{Name: "Nuclei templates", Every: 24 * time.Hour, Run: updateNuclei},
-			{Name: "Prompt injection payloads", Every: 24 * time.Hour, Run: func() error {
+			{Name: "CVE database", Every: 24 * time.Hour, Load: cve.Load, Run: cve.Sync},
+			{Name: "Nuclei templates", Every: 24 * time.Hour, Load: loadNuclei, Run: updateNuclei},
+			{Name: "Exploit-DB list", Every: 24 * time.Hour, Load: readyExploitDB, Run: syncExploitDB}, // renews it once a week
+			{Name: "Prompt injection payloads", Every: 24 * time.Hour, Run: func(context.Context) error {
 				promptinjectionengine.StartBackgroundSync() // logs its own failures
 				return nil
 			}},
@@ -64,16 +67,22 @@ func openServer(port string) (*gorm.DB, error) {
 	return DB.db, nil
 }
 
-// updateNuclei loads the templates on disk the first time, then fetches the
-// latest release unless it was checked within the last day.
-func updateNuclei() error {
+// loadNuclei loads the templates on disk.
+func loadNuclei() error {
+	nuclei.Reload()
 	if nuclei.GetStatus().Loaded == 0 {
-		nuclei.Reload()
+		return errors.New("no templates")
 	}
+	return nil
+}
+
+// updateNuclei fetches the latest templates unless they were checked for
+// within the last day.
+func updateNuclei(ctx context.Context) error {
 	if time.Since(nuclei.GetStatus().CheckedAt) < 23*time.Hour {
 		return nil
 	}
-	return nuclei.Sync()
+	return nuclei.Sync(ctx)
 }
 
 func cancelActiveScan() {
