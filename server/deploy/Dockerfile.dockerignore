@@ -5,6 +5,7 @@
 !go.sum
 !*.go
 !analyzer
+!buildnote
 !bypassers
 !cve
 !dom
@@ -15,6 +16,7 @@
 !server
 !sitemapper
 !templates
+!traffic
 !web
 !wordlists
 cve/cve_full.json*
