@@ -163,7 +163,7 @@ wait_state "$quick" completed 1200
 read -r status findings <<<"$(record "$quick")"
 [ "$status" = Completed ] || fail "the scan's record is $status"
 [ "$findings" -gt 0 ] || fail "the scan found nothing on DVWA"
-in_log '\[DOM-Crawler\] Done for' || fail "the DOM crawler did not run: is Chrome usable here?"
+in_log '\[DOM-Crawler\] Done for' || fail "the DOM crawler did not run: $(logs | grep -E -A3 '\[DOM-Crawler\] Error|\[PRE-SCAN\] Timeout' | head -8 | tr '\n' ' ')"
 ok "completed with $findings findings; Chrome works"
 
 step "stop during a scan"
