@@ -5,7 +5,7 @@
 - scans wait in a **queue** that survives restarts, and run one after the other;
 - a scan does **not depend on the browser**: close the tab, come back later and watch it live again;
 - findings are saved **while the scan runs**, so a crash does not lose them;
-- the CVE database, Nuclei templates and prompt injection payloads **update by themselves**;
+- the CVE database, Nuclei templates, Exploit-DB list and prompt injection payloads **update by themselves**;
 - it stops cleanly, and runs under **systemd** or **Docker** with a health check.
 
 Desktop use does not change: `go run .` or `DORM.exe` without arguments starts DORM as before, and none of the above is active there.
@@ -73,11 +73,13 @@ The unit runs DORM as its own user with a read-only system; it can write to `/va
 
 The analyzer proxy uses port 8081. Use one data folder per server, and do not point a desktop DORM at it while the server runs.
 
+**Recorded traffic:** the Proxy page keeps the current scan's requests in `dorm_traffic.tmp` in the data folder, up to 512 MB. It is encrypted with a key that is never saved, and starts empty with every scan.
+
 **Wordlists:** they are copied into the data folder at startup. Lists you add there are kept; a list that ships with DORM is replaced when its size differs.
 
 ## First start
 
-The dashboard answers at once, but the first scan waits until the databases are there, because a scan without them would miss findings and look clean. The first download is large (the full CVE snapshot is about 700 MB); later updates are a few MB. Allow about 3 GB of free disk space for it. DORM itself used 0.6 to 0.8 GB of memory in our tests, and 1.3 GB for a moment while it built the database, with Chrome and large scans on top, so plan for 2 GB or more. The panel in the dashboard's corner shows what the server is doing.
+The dashboard answers at once, but the very first scan waits until the databases are there, because a scan without them would miss findings and look clean. Later updates make way for a waiting scan and go on after it. The first download is large (the full CVE snapshot is about 700 MB); later updates are a few MB. Allow about 3 GB of free disk space for it. DORM itself used 0.6 to 0.8 GB of memory in our tests, and 1.3 GB for a moment while it built the database, with Chrome and large scans on top, so plan for 2 GB or more. The panel in the dashboard's corner shows what the server is doing.
 
 ## The dashboard in server mode
 
@@ -137,7 +139,7 @@ server/
 ```
 
 - **The scan handler is reused, not rewritten.** The worker calls DORM's own `handleScan` with a `recorder` in place of the browser's connection, and passes its events on to whoever is watching. A new scan option added to `/scan` works in server mode without a change here.
-- **One worker does everything.** Scans and updates take turns, so the CVE index and the templates never change under a running scan. It is also why only one scan runs at a time: the engine keeps one active route, identity and out-of-band session per process.
+- **One worker does everything.** Scans and updates take turns, so the CVE index and the templates never change under a running scan. A scan does not wait for a download, though: `Update.Load` puts the copy on disk in use, and `Update.Run` ends early when a scan is waiting, for at most a day. It is also why only one scan runs at a time: the engine keeps one active route, identity and out-of-band session per process.
 - **The module imports nothing from DORM.** Everything it needs is in `server.Deps`; `serve.go` fills it in.
 - **The dashboard's files are unchanged.** `routes.go` adds `server-mode.js` to the page as it is served.
 - **CI installs it both ways.** `.github/servermode/check.sh` runs the Docker and the systemd installation on every push, scans with each, and stops and kills DORM during a scan.

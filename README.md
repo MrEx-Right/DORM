@@ -59,6 +59,7 @@ Unlike traditional scanners, DORM features a hybrid engine that utilizes a **Nat
 
 ### 🔥 Core Engine
 - **High Concurrency:** Orchestrates non-blocking scans across multiple targets and IP ranges simultaneously using Go routines.
+- **Live Traffic:** The Proxy page shows the HTTP requests DORM sends and their answers while the scan runs, HTTPS included, with the plugin that sent each one. Raw TCP and TLS checks are shown as a conversation. Also available as JSON (`/api/traffic`).
 - **Native Proxy Analyzer:** Built-in HTTP DAST proxy (port 8081) for real-time passive traffic inspection and vulnerability detection.
 - **Smart Port Risk Analysis:** Performs deep service classification and framework fingerprinting on alternative ports to identify live dev servers.
 - **Dashboard & History Archival:** Real-time web-based UI (SSE) with a dedicated history viewer and HTML/PDF enterprise reporting capabilities.
@@ -86,7 +87,7 @@ DORM comes equipped with highly advanced, multi-phase plugins:
 
 ## 📦 Installation
 
-DORM requires **Go 1.21+**.
+DORM requires **Go 1.21+** and a **C compiler** (its SQLite database is written in C): `sudo apt install build-essential` on Debian, Ubuntu and Kali, `xcode-select --install` on macOS, MinGW-w64 on Windows.
 
 ---
 
@@ -103,6 +104,8 @@ go mod download
 # 3. Run DORM
 go run .
 ```
+
+> ⏳ The first `go run .` compiles DORM, which takes a few minutes. It says so after some seconds. Later starts are much faster: seconds, or up to half a minute after an update.
 
 ---
 
@@ -151,7 +154,7 @@ Setup, API and design: **[SERVER_MODE.md](SERVER_MODE.md)**.
 4. **Watch it live** — findings stream into the dashboard as they are confirmed, grouped by target and severity.
 5. **Export** — download an HTML or PDF report right after the scan, or later from **History**.
 
-> 💡 Point your browser or Burp at the analyzer proxy on **`127.0.0.1:8081`** to have DORM passively inspect your own traffic while you test manually.
+> 💡 Point your browser at the analyzer proxy on **`127.0.0.1:8081`** to have DORM passively inspect your own traffic while you test manually.
 
 ---
 
@@ -169,7 +172,7 @@ Setup, API and design: **[SERVER_MODE.md](SERVER_MODE.md)**.
 | ☁️ **Cloud, DevOps & Services** | Multi-Cloud Storage Exposure · S3 Bucket Detection · Docker API · Docker Registry · Kubernetes Kubelet API · Terraform State · Jenkins Script Console · Tomcat Manager (Catalina Exploiter v3) · Spring Boot Actuator · Redis · MongoDB (Wire Inspector v2) · Memcached · Elasticsearch · Prometheus · Apache Server Status · Anonymous FTP · SMTP Open Relay · WebDAV Methods · ColdFusion |
 | 🤖 **AI & LLM** | AI/LLM Prompt Injection · AI/Vector Database Access · MCP Server Exposure · AI Dependency Hallucination (Slopsquatting) |
 | 🧩 **Framework Misconfig** | Next.js · NestJS · Express/Node.js · FastAPI · Django · Ruby on Rails · Laravel Debug / Ignition · Laravel .env · Symfony · CodeIgniter · ASP.NET Core · ASP.NET ViewState · PHP Info · WordPress Enumeration & CVE Radar |
-| 🔍 **Recon, Secrets & Disclosure** | Webpack Source Map & Secret Harvester · API Key in JS · ENV File · Config.json · Editor/Config Files · Sensitive Backup Files · Git Configuration · DS_Store · Email Disclosure · Open Directory Listing · Shadow API Discovery · Swagger UI · GraphQL Schema · Security.txt · Subdomain Takeover · DORM-BUSTER · CMS & Technology Analysis · WAF Detection |
+| 🔍 **Recon, Secrets & Disclosure** | Webpack Source Map & Secret Harvester · API Key in JS · ENV File · Config.json · Editor/Config Files · Sensitive Backup Files · Git Configuration · DS_Store · Email Disclosure · Open Directory Listing · Shadow API Discovery · Swagger UI · GraphQL Schema · Security.txt · Subdomain Takeover ([SubReaper](https://github.com/MrEx-Right/SubReaper) engine) · DORM-BUSTER · CMS & Technology Analysis · WAF Detection |
 | 🌐 **Network & Transport** | Open Port Detection · Unnecessary Port Warning · Service & Version Detection · Service Banner Info · SSL Certificate Check · Weak SSL/TLS Protocols · HSTS · Security Headers · Dangerous HTTP Methods · HTTP TRACE Method |
 | 📚 **CVE Intelligence** | Offline CVE Radar (Precision Mode) · Exploit-DB Scanner |
 

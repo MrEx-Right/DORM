@@ -2,6 +2,88 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.2.0] - 2026-12-31
+### 💀 Subdomain Takeover on the SubReaper Engine; the Proxy Page Shows the Scan's Traffic; One Request Limit per Target; Fewer False Findings
+
+The takeover check now looks at DNS and at every subdomain it can find. The Proxy page lists each request of a scan with its answer. Plugins no longer overload a small server together, and a check that got no answers is no longer shown as clean.
+
+---
+
+#### 💀 Subdomain Takeover Runs on SubReaper (`plugins/subreaper/`, replaces `plugins/takeover.go`)
+- **Root cause:** the old plugin looked for four texts on the target's own home page and never at DNS. A page that quoted "NoSuchBucket" was a HIGH finding, and a subdomain that really was up for grabs was never seen.
+- The plugin is now the engine of [SubReaper](https://github.com/MrEx-Right/SubReaper), our own takeover tool. It finds the target's subdomains with a word list and Certificate Transparency logs, follows each one's DNS chain, and matches it against 45+ cloud providers. Dead NS and MX hosts are reported too.
+- A takeover needs proof: the provider's target no longer exists, or the subdomain shows the provider's page for an unclaimed name. It is CRITICAL only when the provider confirms that the name is free.
+- It also runs on a target without an open port, as an abandoned subdomain usually has none.
+- The scan's login is never sent to the subdomains it checks.
+- **Changed:** the plugin is called "Subdomain Takeover (SubReaper)"; its ID is still `subdomain-takeover`. API callers that pass the old name in `plugins=` must use the ID.
+- **Changed:** a scan with this plugin sends the target's domain name to crt.sh or Cert Spotter, and DNS queries to 8.8.8.8 and 1.1.1.1. The DNS queries do not go through the scan's proxy.
+
+#### 🔎 The Proxy Page Shows the Scan's Traffic (`traffic/`, `traffic_handlers.go`, `web/js/proxy.js`)
+- It lists every HTTP request while the scan runs, with the plugin that sent it, and opens the request and its answer in full: headers, and the body raw, indented or as hex. HTTPS is readable without installing a certificate.
+- Checks that speak TCP or TLS themselves (Redis, FTP, SMTP, TLS versions, request smuggling and others) are listed as a conversation: what DORM sent and what the target answered, with times.
+- Filters for URL, plugin, method and status, and one for everything a single plugin run sent.
+- It keeps the last 100,000 requests of the current scan, up to 1 MB per body and 512 MB in all, in `dorm_traffic.tmp`. The file is encrypted with a key that exists only in memory, and a new scan empties it.
+- **JSON API:** `GET /api/traffic` (the list, with the same filters) and `GET /api/traffic/get?id=` (one request and its answer).
+- Not listed: DNS queries, the port scan, and what the DOM crawler's Chrome loads.
+
+#### 🚦 One Request Limit per Target (`limiter.go`, `client.go`)
+- **Root cause:** each plugin run had a limit of its own, but 30 runs work at the same time and sent up to 100 requests at once. A small server or a slow line answered part of them too late, and the plugins took that for "nothing found".
+- All plugins now share one limit per target host. It starts at 16 requests in flight, rises to at most 100 while answers come quickly, and falls when they get slow or stay out. Raw TCP and TLS connections count as well.
+- Free slots go to the run with the fewest requests in flight, so a quick check does not wait behind a payload engine. The wait does not count against a request's timeout.
+- Checks that measure response times and the race condition check send at once, as the wait would look like the target's delay.
+
+#### ❔ Checks Without Answers Are No Longer Silent (`engine.go`, `handlers.go`, `web/js/`)
+- **Root cause:** a plugin whose requests all failed ended like one that found nothing, and the scan showed it as clean.
+- The New Scan page and Scan History now name every plugin run that found nothing while half or more of its requests got no answer. They share one line above the findings with the runs stopped at their time limit; a click opens the list.
+- On the scan stream this is a `{"Status":"UNANSWERED"}` frame with `plugin`, `target`, `sent` and `lost`.
+
+#### 🩹 A Moment Without Network Ended the Scan (`portscan.go`, `handlers.go`)
+- **Root cause:** each port was tried once, for one second, DNS answer included. When the network stalled in that second, DORM found no open port and the scan ended without running its plugins.
+- A silent port on a target that is up is tried again for three seconds, and a target without any open port once more after the pre-scan.
+- The reason a scan did not run now stays on the page instead of disappearing after eight seconds, and targets without an open port are named when others had one.
+
+#### 🩹 Scans No Longer Go Through DORM's Own Proxy (`client.go`, `analyzer/`, `passive.go`)
+- **Root cause:** scans went through the analyzer proxy on port 8081 by default. Over plain HTTP it delivered an answer without a Content-Length twice and cut one off after 5 MB. The check for leaked AWS keys and private keys ran inside it, so it never saw HTTPS.
+- Scans now connect directly, or through the upstream proxy set on the Proxy page. The proxy on 8081 stays for other programs and passes answers on unchanged.
+- The check for leaked keys now reads every answer of the scan's targets, HTTPS included, and reports each secret once per target. A bare `BEGIN PRIVATE KEY` line, as JavaScript crypto libraries contain it, and AWS's documentation key are no longer findings.
+- **Changed:** `proxyUrl=http://127.0.0.1:8081` in a scan request now means a direct connection.
+
+#### 🔒 Template Scans Ignored the Upstream Proxy (`web/js/template-builder.js`)
+- A scan started on the Scan Templates page connected directly, even with Tor or another proxy set. It now takes the same route as every other scan.
+- A scan does not start when the upstream proxy is switched on without an address.
+
+#### 📚 Exploit-DB: Real Version Matching, Downloaded in the Background (`exploitdb.go`, `plugins/edb.go`)
+- **Root cause:** every word of the banner had to appear somewhere in an exploit's title. A server that calls itself "shop" matched an old shopping cart as a CRITICAL, while `Apache/2.4.49` matched nothing.
+- The software's name and version are now compared with those in the title, including ranges such as "1.3.9 <= 1.4.0". A banner without a version matches nothing, and exploits that need an account on the machine are left out.
+- The severity follows the exploits: CRITICAL for code execution, HIGH for other remote ones, MEDIUM for denial of service. It was always CRITICAL.
+- The 11 MB list was downloaded during the scan, with 30 seconds for the whole file, and again after every start. It is now fetched in the background, kept in `exploitdb.csv` and renewed once a week; an interrupted download goes on from where it stopped.
+
+#### 🎯 False Positives (`plugins/`)
+- **XXE** reported any parser that expands an entity defined in the document itself, and any page that writes the XML back. Only external entities count now.
+- **NoSQL injection** took `id[$ne]=x` for a bypass wherever a page ignores an object. Each hit is now repeated with an operator that does not exist, and dropped when the answer is the same. The time-based check no longer counts a request without an answer as a delay.
+- **Race condition** compared the lengths of answers, including ones cut off halfway, so a slow server was a HIGH. The page now has to give the same answer to requests sent one by one and different ones in two bursts. The finding is a MEDIUM, as it is a hint and not proof.
+- **DORM-BUSTER** reported files that do not exist on sites that answer every unknown `.js` or `.php` with the same page. Each extension is now measured on its own.
+
+#### 🎯 Missed Findings (`plugins/`, `models/scanclient.go`)
+- **CRLF and SQL injection** payloads that already held `%0d%0a` or `%09` were escaped a second time, so the server got the text and not the line break or tab. The CRLF check could not find anything in a parameter. Both now arrive as intended.
+- **CRLF** tries every parameter of the pages the crawler found, not only names that look like a redirect, and no longer follows the redirect that carries the proof.
+- **Open Redirect:** the WAF Bypass delay still used up its 4-second timeout. It no longer does.
+- **TLS and certificate checks** gave a slow server 2 and 4 seconds. Both wait 8 seconds now.
+
+#### ⏩ Server Mode: Scans No Longer Wait for a Download (`server/queue.go`, `cve/sync.go`, `nuclei/store.go`)
+- **Root cause:** a scan waited until the update before it was done, on a bad line for many minutes, although an older copy was on disk.
+- The copies on disk are now loaded first, and a download makes way for a waiting scan. An update put off for a day runs before the next scan. The very first scan still waits, as it would miss findings without the data.
+- **On the desktop too:** when the small daily CVE update breaks off, DORM keeps its data and tries again later instead of downloading all 700 MB.
+
+#### ⏳ `go run .` Says What It Is Doing (`buildnote/`, `buildnote.go`, `main.go`)
+- Go prints nothing while it compiles, which takes minutes the first time. A note now appears during the build, and DORM prints a line as soon as it runs and while it checks and loads the CVE database.
+- Without a C compiler the build stops within seconds and says to install gcc. The README lists it as a requirement.
+
+#### 🧹 Neutral References in Findings
+- The CORS, Host header, JWT, request smuggling and web cache findings cite CWE entries and RFCs instead of a commercial vendor. Web cache poisoning cited the CWE of request smuggling; it is CWE-349 now.
+
+---
+
 ## [v2.1.0] - 2026-12-25
 ### 🖥️ Server Mode: DORM as a Service With a Scan Queue; the Analyzer Proxy Is No Longer Open to the Network; CVE Updates No Longer Skip Days
 
@@ -1147,7 +1229,7 @@ Eight core injection and attack modules have been completely rewritten with next
 ## [v1.9.0] - 2026-05-02
 ### 🕷️ Native Analyzer & Smart Spider (Active Fuzzer)
 
-- **Native Proxy Analyzer (New Architecture):** DORM has evolved from a traditional scanner into a full-fledged Dynamic Application Security Testing (DAST) proxy. An internal HTTP Proxy Server (`analyzer` package) now spins up on port `8081` alongside the main engine, intercepting all internal HTTP traffic to perform passive vulnerability analysis without the need for external tools like Burp Suite.
+- **Native Proxy Analyzer (New Architecture):** DORM has evolved from a traditional scanner into a full-fledged Dynamic Application Security Testing (DAST) proxy. An internal HTTP Proxy Server (`analyzer` package) now spins up on port `8081` alongside the main engine, intercepting all internal HTTP traffic to perform passive vulnerability analysis without the need for external tools.
 - **Passive Vulnerability Sensors:** The newly integrated `responser.go` module performs real-time, memory-safe (5MB limit) inspection of all proxy traffic. It automatically detects critical Information Leakage (AWS API Keys, Private Keys) and broadcasts findings directly to the DORM dashboard via SSE.
 - **Smart Spider (Active Fuzzing Engine):** The Spider module has been completely re-engineered from a simple link crawler into an intelligent endpoint discovery tool. It now performs "Deep Parsing" on HTML `<form>` inputs, POST actions, and dynamically extracts API endpoints hidden within `.js` files using advanced Regex.
 - **Shared Endpoint Intelligence:** Spider no longer attacks blindly. It extracts specific URL parameters (e.g., `?id=1`) and stores them in a shared state pool (`models.SharedData`). This prevents rate-limit bans and allows the Spider to act as a recon agent for the rest of the DORM ecosystem.
