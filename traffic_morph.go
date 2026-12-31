@@ -48,7 +48,7 @@ const morphAnalyzerPort = "8081" // analyzer.StartAnalyzer("8081") in main.go
 
 // morphPlainUA is the User-Agent while Traffic Morph is off: one fixed,
 // self-identifying value instead of a browser persona.
-const morphPlainUA = "Mozilla/5.0 (compatible; DORM-Security-Scanner/2.1)"
+const morphPlainUA = "Mozilla/5.0 (compatible; DORM-Security-Scanner/2.2)"
 
 var morph = struct {
 	mu sync.Mutex
@@ -174,7 +174,7 @@ func morphRateLocked(now time.Time) float64 {
 // --- ROUTE CLASSIFICATION ---
 
 type morphRoute struct {
-	Mode            string   `json:"mode"` // direct | analyzer | local_proxy | tor | socks | http_proxy | invalid
+	Mode            string   `json:"mode"` // direct | local_proxy | tor | socks | http_proxy | invalid
 	Label           string   `json:"label"`
 	ProxyURL        string   `json:"proxyUrl,omitempty"`
 	Hops            []string `json:"hops"`
@@ -208,7 +208,8 @@ func classifyRoute(enabled bool, raw string) morphRoute {
 		return direct
 	}
 	if raw == "" {
-		raw = defaultProxyURL // same default as scanProxyFunc
+		direct.Warnings = append(direct.Warnings, "The upstream proxy is switched on but has no address: DORM connects DIRECTLY.")
+		return direct
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -217,6 +218,9 @@ func classifyRoute(enabled bool, raw string) morphRoute {
 		direct.ProxyURL = raw
 		direct.Warnings = append(direct.Warnings,
 			"The proxy URL could not be parsed (it needs a scheme, e.g. http://127.0.0.1:8080 or socks5://127.0.0.1:9050). DORM silently falls back to a DIRECT connection.")
+		return direct
+	}
+	if isOwnAnalyzer(u) { // same as scanProxyFunc
 		return direct
 	}
 	r := morphRoute{ProxyURL: u.Redacted(), Warnings: []string{}}
@@ -254,14 +258,6 @@ func classifyRoute(enabled bool, raw string) morphRoute {
 		if u.Scheme == "socks5" {
 			r.Warnings = append(r.Warnings, "socks5:// resolves target hostnames on this machine (local DNS leak). Use socks5h:// to resolve at the proxy.")
 		}
-	case local && port == morphAnalyzerPort:
-		r.Mode, r.Label = "analyzer", "DORM Analyzer (local)"
-		r.Hops = []string{"DORM", "Analyzer :" + port, "Target"}
-		r.Egress = "This machine's own public IP (the analyzer connects directly)"
-		r.Warnings = append(r.Warnings,
-			"No anonymity: the analyzer is a local inspection hop, the target still sees this machine's IP.",
-			"HTTPS is tunnelled through the analyzer (CONNECT) without inspection: only plain-HTTP traffic gets passive analysis.")
-		r.RotatesIdentity = "No — the analyzer leaves from this machine's IP."
 	case local:
 		r.Mode, r.Label = "local_proxy", "Local intercepting proxy"
 		r.Hops = []string{"DORM", "Proxy " + u.Host, "Upstream?", "Target"}

@@ -2,11 +2,13 @@ package main
 
 import (
 	"DORM/models"
+	"DORM/traffic"
 	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +27,7 @@ type Engine struct {
 	mu             sync.Mutex
 	OnFind         func(v *models.Vulnerability)
 	OnTimeout      func(t PluginTimeout) // a run stopped at its time limit (nil = none)
+	OnUnanswered   func(t PluginTimeout) // a run whose requests mostly got no answer (nil = none)
 	AllowedPlugins map[string]bool
 	Ctx            context.Context
 	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
@@ -41,13 +44,16 @@ type enginePlugin struct {
 	heavy  bool // a payload-grid engine: the Settings page's heavy time limit
 }
 
-// PluginTimeout is one plugin run the engine stopped at its time limit:
-// whatever that run would have found is lost, and the scan says so instead
-// of passing as clean.
+// PluginTimeout is one plugin run that did not check its target: the engine
+// stopped it at its time limit, and whatever it would have found is lost, or
+// (Lost > 0) it finished, but half or more of its requests got no answer. The
+// scan says so instead of passing as clean.
 type PluginTimeout struct {
 	Plugin string `json:"plugin"`
-	Target string `json:"target"` // ip:port
-	Limit  int    `json:"limit"`  // seconds
+	Target string `json:"target"`          // ip:port, or ip for a host with no open port
+	Limit  int    `json:"limit,omitempty"` // seconds
+	Sent   int    `json:"sent,omitempty"`  // requests to the target
+	Lost   int    `json:"lost,omitempty"`  // those without an answer
 }
 
 // firstSighting reports whether v is new for this scan. A CDN answers on
@@ -88,6 +94,28 @@ func (e *Engine) AddPlugin(p models.ScannerPlugin) {
 
 func (e *Engine) AddTarget(ip string, port int) {
 	e.Targets = append(e.Targets, models.ScanTarget{IP: ip, Port: port})
+}
+
+// AddPortlessTarget adds a host with no open port, as port 0. Only plugins
+// that need none run on it (portless).
+func (e *Engine) AddPortlessTarget(host string) { e.AddTarget(host, 0) }
+
+// portless reports whether p has something to check on a host with no open
+// port: the takeover check reads DNS, and a subdomain whose cloud resource
+// is gone usually answers on no port at all.
+func portless(p models.ScannerPlugin) bool {
+	n, ok := p.(interface{ Portless() bool })
+	return ok && n.Portless()
+}
+
+// allowed reports whether the scan's plugin filter lets p run.
+func (e *Engine) allowed(p models.ScannerPlugin) bool {
+	return len(e.AllowedPlugins) == 0 || e.AllowedPlugins[p.Name()]
+}
+
+// checksPortless reports whether this scan runs a portless plugin.
+func (e *Engine) checksPortless() bool {
+	return slices.ContainsFunc(e.plugins, func(p enginePlugin) bool { return portless(p.plugin) && e.allowed(p.plugin) })
 }
 
 func (e *Engine) SetFilter(pluginNames string) {
@@ -142,7 +170,7 @@ func (e *Engine) Start() {
 					if !ok {
 						return
 					}
-					if len(e.AllowedPlugins) > 0 && !e.AllowedPlugins[e.plugins[j.p].plugin.Name()] {
+					if !e.allowed(e.plugins[j.p].plugin) {
 						continue
 					}
 					if !e.runJob(j) {
@@ -166,6 +194,9 @@ func (e *Engine) Start() {
 		defer close(jobs)
 		for p := range e.plugins {
 			for t := range e.Targets {
+				if e.Targets[t].Port == 0 && !portless(e.plugins[p].plugin) {
+					continue
+				}
 				select {
 				case <-e.Ctx.Done():
 					return
@@ -176,6 +207,11 @@ func (e *Engine) Start() {
 	}()
 
 	wg.Wait()
+}
+
+// targetLabel is ip:port, or ip for a host with no open port.
+func targetLabel(t models.ScanTarget) string {
+	return strings.TrimSuffix(fmt.Sprintf("%s:%d", t.IP, t.Port), ":0")
 }
 
 // runJob runs one plugin on one target. false = the scan was stopped.
@@ -199,10 +235,11 @@ func (e *Engine) runJob(j job) bool {
 	// after its slot moved on.
 	jobCtx, endJob := context.WithCancel(e.Ctx)
 	limit := e.pluginLimit(p)
-	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Accounts: e.Accounts, MaxInFlight: e.Settings.EngineWorkers, Deadline: time.Now().Add(limit)}
+	src := traffic.Source{Plugin: p.plugin.Name(), Run: traffic.NewRun()}
+	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Source: src, Accounts: e.Accounts, MaxInFlight: e.Settings.EngineWorkers, Deadline: time.Now().Add(limit)}
 	var jr *jobRoute
 	if e.Route != nil {
-		jr = e.Route.forJob(e.Policy)
+		jr = e.Route.forJob(e.Policy, src)
 		rc.Route = jr
 	}
 	abandon := func() {
@@ -242,13 +279,18 @@ func (e *Engine) runJob(j job) bool {
 				e.OnFind(vuln)
 			}
 		}
+		if vuln == nil && jr != nil && e.OnUnanswered != nil && e.Ctx.Err() == nil {
+			if sent, lost := jr.stats.counts(); lost > 0 && lost*2 >= sent {
+				e.OnUnanswered(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Sent: sent, Lost: lost})
+			}
+		}
 	case <-time.After(limit):
 		// Abandoned: it keeps running until it returns, but its
 		// requests and dials are refused from now on.
 		abandon()
 		log.Printf("[!] plugin %q timed out on %s:%d after %s — abandoned", p.plugin.Name(), target.IP, target.Port, limit)
 		if e.OnTimeout != nil {
-			e.OnTimeout(PluginTimeout{Plugin: p.plugin.Name(), Target: fmt.Sprintf("%s:%d", target.IP, target.Port), Limit: int(limit / time.Second)})
+			e.OnTimeout(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Limit: int(limit / time.Second)})
 		}
 	case <-e.Ctx.Done():
 		abandon()

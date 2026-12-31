@@ -2,11 +2,13 @@ package main
 
 import (
 	"DORM/analyzer"
+	_ "DORM/buildnote" // says so while DORM is being compiled
 	"DORM/cve"
 	"DORM/models"
 	"DORM/nuclei"
 	"DORM/plugins/promptinjectionengine"
 	"DORM/sitemapper"
+	"DORM/traffic"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,7 +17,7 @@ import (
 	"time"
 )
 
-const dormVersion = "v2.1.0"
+const dormVersion = "v2.2.0"
 
 // main runs DORM on the desktop. "dorm serve" runs it as a server instead
 // (serve.go and the server package); both use the three functions below.
@@ -40,6 +42,8 @@ func wireEngine() {
 	}
 	models.GetCVEByID = cve.GetCVEByID
 	models.SearchExploitDB = SearchExploitDB
+	analyzer.OnVulnFound = reportProxyFinding
+	traffic.Discard() // what a crash left behind
 }
 
 // openStorage opens the database, dorm_engine.db in the working directory.
@@ -62,6 +66,7 @@ func openStorage(dsn string) {
 }
 
 func runDesktop() {
+	fmt.Println("[*] DORM " + dormVersion + " is starting. The dashboard opens in your browser when it is ready.")
 	wireEngine()
 
 	// 1. Initialize the Database
@@ -78,6 +83,9 @@ func runDesktop() {
 	// 2c. Nuclei templates: load what is on disk and fetch the latest
 	// projectdiscovery/nuclei-templates release in the background.
 	nuclei.Start()
+
+	// 2d. Exploit-DB list: the same, for the Exploit-DB plugin.
+	startExploitDB()
 
 	registerRoutes()
 
@@ -174,6 +182,12 @@ func registerRoutes() {
 	http.HandleFunc("/api/identity/persona", handleIdentityPersona) // POST ?mode=rotate|sticky
 	http.HandleFunc("/api/identity/enabled", handleIdentityEnabled) // POST ?on=true|false (off at launch)
 	http.HandleFunc("/api/identity/egress", handleIdentityEgress)   // POST — on-demand egress IP check
+
+	// Proxy page: the requests DORM sent and their answers
+	http.HandleFunc("/api/traffic", handleTraffic)                    // GET list, with filters
+	http.HandleFunc("/api/traffic/get", handleTrafficGet)             // GET ?id= one exchange in full
+	http.HandleFunc("/api/traffic/recording", handleTrafficRecording) // POST ?on=true|false
+	http.HandleFunc("/api/traffic/clear", handleTrafficClear)         // POST
 
 	// Nuclei Templates
 	http.HandleFunc("/api/nuclei/status", handleNucleiStatus)

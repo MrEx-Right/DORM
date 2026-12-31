@@ -58,7 +58,7 @@ func (r *recorder) frame(data string) {
 		stop = l.cancelled // cancelled before the scan could be (Queue.stop)
 	case "ERROR":
 		l.job.Error = f.Message
-	case "TIMEOUT":
+	case "TIMEOUT", "UNANSWERED":
 		l.timeouts = append(l.timeouts, json.RawMessage(data))
 		l.unsaved = true
 	case "":

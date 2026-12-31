@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"DORM/bypassers"
+	"DORM/traffic"
 )
 
 // Policy is the scan's WAF Bypass settings: the per-request delay and the
@@ -36,6 +37,10 @@ type JobRoute interface {
 	AnonTransport() http.RoundTripper // the same route without the auth header
 	UserAgent() string                // the User-Agent for a request this run builds by hand
 	Done() bool                       // the run was abandoned (timeout) or the scan ended
+
+	// Connect runs dial, which opens a raw connection to address, when the
+	// host has a free slot, and notes whether the host answered.
+	Connect(ctx context.Context, address string, dial func() (net.Conn, error)) (net.Conn, error)
 }
 
 // ErrRunDone is what a plugin run's dial returns after the run was abandoned
@@ -50,6 +55,9 @@ type RunContext struct {
 	Ctx    context.Context
 	Policy Policy
 	Route  JobRoute
+
+	// Source is what the Proxy page lists this run's raw connections under.
+	Source traffic.Source
 
 	// Accounts are the scan's two test accounts for the cross-user checks
 	// (IDOR, BFLA/BOLA): the Auth Options header and the second account.
@@ -176,18 +184,56 @@ func (rc *RunContext) DialTimeout(network, address string, timeout time.Duration
 		return nil, ErrRunDone
 	}
 	d := net.Dialer{Timeout: timeout}
-	return d.DialContext(rc.Context(), network, address)
+	return rc.connect(address, func() (net.Conn, error) {
+		return traffic.Dial(rc.source(), traffic.MethodTCP, address, func() (net.Conn, error) {
+			return d.DialContext(rc.Context(), network, address)
+		})
+	})
 }
 
+func (rc *RunContext) connect(address string, dial func() (net.Conn, error)) (net.Conn, error) {
+	if r := rc.route(); r != nil {
+		return r.Connect(rc.Context(), address, dial)
+	}
+	return dial()
+}
+
+func (rc *RunContext) source() traffic.Source {
+	if rc == nil {
+		return traffic.Source{Plugin: "DORM"}
+	}
+	return rc.Source
+}
+
+// TLSConn is a TLS connection as DialTLS returns it.
+type TLSConn struct {
+	net.Conn // reads and writes plain text, and records it
+	tls      *tls.Conn
+}
+
+// ConnectionState returns the handshake's result.
+func (c *TLSConn) ConnectionState() tls.ConnectionState { return c.tls.ConnectionState() }
+
 // DialTLS is DialTimeout for a TLS connection (timeout 0 = none, like tls.Dial).
-func (rc *RunContext) DialTLS(network, address string, timeout time.Duration, conf *tls.Config) (*tls.Conn, error) {
+func (rc *RunContext) DialTLS(network, address string, timeout time.Duration, conf *tls.Config) (*TLSConn, error) {
 	if !rc.Sleep() {
 		return nil, ErrRunDone
 	}
 	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: conf}
-	c, err := d.DialContext(rc.Context(), network, address)
+	out := &TLSConn{}
+	c, err := rc.connect(address, func() (net.Conn, error) {
+		return traffic.Dial(rc.source(), traffic.MethodTLS, address, func() (net.Conn, error) {
+			c, err := d.DialContext(rc.Context(), network, address)
+			if err != nil {
+				return nil, err
+			}
+			out.tls = c.(*tls.Conn)
+			return c, nil
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	return c.(*tls.Conn), nil
+	out.Conn = c
+	return out, nil
 }

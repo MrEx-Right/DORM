@@ -1,7 +1,6 @@
 package main
 
 import (
-	"DORM/analyzer"
 	"DORM/cve"
 	"DORM/dom"
 	"DORM/models"
@@ -549,47 +548,15 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		6333, 19530, 9091, 11434, // Qdrant, Milvus (gRPC + metrics), Ollama
 	}
 
-	type TargetPort struct {
-		Host string
-		Port int
-	}
-	var activeTargets []TargetPort
-	var mu sync.Mutex
-	var portWg sync.WaitGroup
-	portSem := make(chan struct{}, 100) // cap concurrent port-probe goroutines
-
+	ports := newPortScan()
 	for _, host := range sanitizedTargets {
-		ports := commonPorts
-		for _, p := range explicitPorts[strings.ToLower(host)] {
-			if !slices.Contains(ports, p) {
-				ports = append(slices.Clip(ports), p)
-			}
-		}
-		for _, port := range ports {
-			select {
-			case <-ctx.Done():
-				sendSSE(`{"Status": "DONE"}`)
-				return
-			default:
-			}
-
-			portWg.Add(1)
-			go func(h string, p int) {
-				defer portWg.Done()
-				portSem <- struct{}{}
-				defer func() { <-portSem }()
-				address := net.JoinHostPort(h, fmt.Sprintf("%d", p))
-				conn, err := net.DialTimeout("tcp", address, 1*time.Second)
-				if err == nil {
-					_ = conn.Close()
-					mu.Lock()
-					activeTargets = append(activeTargets, TargetPort{Host: h, Port: p})
-					mu.Unlock()
-				}
-			}(host, port)
-		}
+		ports.add(host, commonPorts, explicitPorts[strings.ToLower(host)])
 	}
-	portWg.Wait()
+	ports.first(ctx)
+	if ctx.Err() != nil {
+		sendSSE(`{"Status": "DONE"}`)
+		return
+	}
 	fmt.Printf("[*] PORT DISCOVERY complete.\n")
 
 	// ==========================================
@@ -600,6 +567,9 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	prescanDone := make(chan struct{})
 	go func() {
 		prescanWg.Wait()
+		if n := ports.again(ctx); n > 0 {
+			fmt.Printf("[*] PORT DISCOVERY: tried %d target(s) without an open port again, %d still without\n", n, len(ports.unreached()))
+		}
 		close(prescanDone)
 	}()
 
@@ -669,11 +639,26 @@ WaitLoop:
 	// after the built-in plugins.
 	addNucleiTemplates(engine, r.URL.Query())
 
-	if len(activeTargets) == 0 {
+	type TargetPort struct {
+		Host string
+		Port int
+	}
+	var activeTargets []TargetPort
+	for _, h := range ports.hosts {
+		for _, p := range h.open {
+			activeTargets = append(activeTargets, TargetPort{Host: h.host, Port: p})
+		}
+	}
+	unreached := ports.unreached()
+
+	noPorts := func() {
 		// Send explicit error to frontend so it doesn't just silently stop
-		sendSSE(`{"Status": "ERROR", "Message": "No reachable ports found for the provided target(s). Check your input or network."}`)
+		sendSSE(`{"Status": "ERROR", "Message": "No open port found on the target(s), so the plugins did not run. Check the address and your network, then scan again."}`)
 		sendSSE(`{"Status": "DONE"}`)
 		record.Status = "Failed"
+	}
+	if len(activeTargets) == 0 && !engine.checksPortless() {
+		noPorts()
 		return // deferred finalize persists Status/EndTime
 	}
 
@@ -681,20 +666,33 @@ WaitLoop:
 	for _, tp := range activeTargets {
 		engine.AddTarget(tp.Host, tp.Port)
 	}
+	// A host with no open port still gets the checks that need none.
+	for _, host := range unreached {
+		engine.AddPortlessTarget(host)
+	}
+	if len(unreached) > 0 && len(activeTargets) > 0 {
+		data, _ := json.Marshal(map[string]any{"Status": "UNREACHED", "hosts": unreached[:min(len(unreached), 20)], "count": len(unreached)})
+		sendSSE(string(data))
+	}
 
 	// Capture and Stream Findings
 	// A plugin run stopped at its time limit: streamed and kept with the
 	// record, so a scan that lost findings does not pass as clean.
-	engine.OnTimeout = func(t PluginTimeout) {
-		data, _ := json.Marshal(struct {
-			Status string `json:"Status"`
-			PluginTimeout
-		}{"TIMEOUT", t})
-		sendSSE(string(data))
-		muVulns.Lock()
-		timeouts = append(timeouts, t)
-		muVulns.Unlock()
+	// The same goes for a run whose requests mostly got no answer.
+	notChecked := func(status string) func(PluginTimeout) {
+		return func(t PluginTimeout) {
+			data, _ := json.Marshal(struct {
+				Status string `json:"Status"`
+				PluginTimeout
+			}{status, t})
+			sendSSE(string(data))
+			muVulns.Lock()
+			timeouts = append(timeouts, t)
+			muVulns.Unlock()
+		}
 	}
+	engine.OnTimeout = notChecked("TIMEOUT")
+	engine.OnUnanswered = notChecked("UNANSWERED")
 
 	engine.OnFind = func(v *models.Vulnerability) {
 		// 1. Send to Frontend via SSE
@@ -708,7 +706,7 @@ WaitLoop:
 	}
 
 	// Link Analyzer's passive findings to the main engine output
-	analyzer.OnVulnFound = engine.OnFind
+	scanRoute.passive.attach(engine.OnFind)
 
 	// Out-of-band SSRF: register with the user's interactsh server for this
 	// scan. A server that cannot be reached is reported, not silently skipped.
@@ -728,6 +726,12 @@ WaitLoop:
 	}
 
 	engine.Start()
+	// Nothing to scan, and the portless checks found nothing either: the
+	// scan failed, it did not come out clean.
+	if len(activeTargets) == 0 && len(engine.Results) == 0 && ctx.Err() == nil {
+		noPorts()
+		return
+	}
 	// Deferred finalize (registered above) persists EndTime/Status/Vulnerabilities.
 
 	sendSSE(`{"Status": "DONE"}`)

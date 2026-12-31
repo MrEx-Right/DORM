@@ -15,6 +15,7 @@ import (
 
 	"DORM/models"
 	"DORM/sitemapper"
+	"DORM/traffic"
 
 	"golang.org/x/net/idna"
 )
@@ -78,14 +79,11 @@ const scanConnsPerHost = 100
 // the current Traffic Morph token, read per request, so a NEW IDENTITY
 // mid-scan takes effect on the next connection.
 func scanProxyFunc(proxyEnabled bool, proxyURLStr string) func(*http.Request) (*url.URL, error) {
-	if !proxyEnabled {
+	if !proxyEnabled || proxyURLStr == "" {
 		return nil
 	}
-	if proxyURLStr == "" {
-		proxyURLStr = defaultProxyURL
-	}
 	proxyURL, err := url.Parse(proxyURLStr)
-	if err != nil {
+	if err != nil || isOwnAnalyzer(proxyURL) {
 		return nil
 	}
 	if !isSOCKSProxy(proxyURL) || proxyURL.User != nil {
@@ -98,9 +96,13 @@ func scanProxyFunc(proxyEnabled bool, proxyURLStr string) func(*http.Request) (*
 	}
 }
 
-// defaultProxyURL is the built-in analyzer (analyzer.StartAnalyzer("8081")),
-// the same default the dashboard's Proxy Settings use.
-const defaultProxyURL = "http://127.0.0.1:" + morphAnalyzerPort
+// isOwnAnalyzer reports whether u is DORM's analyzer proxy on this machine. A
+// scan does not go through it: its requests are recorded and analyzed inside
+// the scan client (UARoundTripper), where HTTPS is readable as well. The
+// proxy is for other programs, such as the user's browser.
+func isOwnAnalyzer(u *url.URL) bool {
+	return u.Scheme == "http" && u.Port() == morphAnalyzerPort && isLoopbackHost(strings.ToLower(u.Hostname()))
+}
 
 // errScanClosed is what a finished scan's client returns instead of sending.
 // ScannerPlugin.Run has no context, so the engine abandons a plugin that
@@ -146,6 +148,8 @@ type scanRoute struct {
 	viaProxy bool
 	closed   *atomic.Bool    // set when the scan ends
 	base     *http.Transport // Traffic Morph's live identity
+	passive  *passiveFindings
+	limiter  *hostLimiter // requests in flight per host, all plugins together
 }
 
 // end refuses every further request of the scan and drops its connections.
@@ -156,12 +160,15 @@ func (s *scanRoute) end() {
 	s.base.CloseIdleConnections()
 }
 
-// forJob returns the route of one plugin run under policy p.
-func (s *scanRoute) forJob(p models.Policy) *jobRoute {
-	j := &jobRoute{policy: p, scanClosed: s.closed}
-	t := s.base
-	j.client = models.NewScanClient(&UARoundTripper{Proxied: t, AuthHeader: s.auth, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}, models.ScanRequestTimeout, true)
-	j.anon = &UARoundTripper{Proxied: t, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy}
+// forJob returns the route of one plugin run under policy p. src is how its
+// requests are listed on the Proxy page.
+func (s *scanRoute) forJob(p models.Policy, src traffic.Source) *jobRoute {
+	j := &jobRoute{policy: p, limiter: s.limiter, login: s.login, run: src.Run, scanClosed: s.closed}
+	rt := UARoundTripper{Proxied: s.base, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy, Source: src, Passive: s.passive, Limiter: s.limiter, Stats: &j.stats}
+	anon := rt
+	j.anon = &anon
+	rt.AuthHeader = s.auth
+	j.client = models.NewScanClient(&rt, models.ScanRequestTimeout, true)
 	return j
 }
 
@@ -172,8 +179,12 @@ type jobRoute struct {
 	client     *http.Client
 	anon       *UARoundTripper
 	policy     models.Policy
+	limiter    *hostLimiter
+	login      *scanLogin
+	run        uint64
 	scanClosed *atomic.Bool
 	done       atomic.Bool
+	stats      runStats
 }
 
 func (j *jobRoute) Client() *http.Client             { return j.client }
@@ -196,16 +207,17 @@ func SetActiveClient(auth, auth2 string, hosts []string, proxyEnabled bool, prox
 		viaProxy: proxyFunc != nil,
 		closed:   new(atomic.Bool),
 		base:     customTransport,
+		limiter:  &hostLimiter{},
 	}
-	rootRoute := route.forJob(root)
-	bg := &UARoundTripper{Proxied: customTransport, ViaProxy: proxyFunc != nil, Background: true}
+	route.passive = newPassiveFindings(route.login)
+	currentPassive.Store(route.passive)
+	traffic.Reset() // the Proxy page shows one scan at a time
+	rootRoute := route.forJob(root, traffic.Source{Plugin: "Pre-scan"})
+	bg := &UARoundTripper{Proxied: customTransport, ViaProxy: proxyFunc != nil, Background: true, Source: backgroundSource}
 
 	proxyURL := ""
 	if proxyFunc != nil {
 		proxyURL = proxyURLStr
-		if proxyURL == "" {
-			proxyURL = defaultProxyURL
-		}
 	}
 
 	activeClientMu.Lock()
@@ -295,14 +307,21 @@ func (l *scanLogin) strip(req *http.Request) {
 type UARoundTripper struct {
 	Proxied    http.RoundTripper
 	AuthHeader string
-	Login      *scanLogin     // who may see AuthHeader and the test accounts (nil = no login)
-	MaxBody    int64          // most bytes of a response body to hand on (0 = all)
-	ViaProxy   bool           // for Traffic Morph telemetry only
-	Closed     *atomic.Bool   // the owning scan has ended: refuse (nil = never)
-	JobDone    *atomic.Bool   // the owning plugin run was abandoned: refuse (nil = never)
-	Policy     *models.Policy // the scan's policy: the delay (nil = no delay)
-	Background bool           // not scan traffic: not counted in Traffic Morph
+	Login      *scanLogin       // who may see AuthHeader and the test accounts (nil = no login)
+	MaxBody    int64            // most bytes of a response body to hand on (0 = all)
+	ViaProxy   bool             // for Traffic Morph telemetry only
+	Closed     *atomic.Bool     // the owning scan has ended: refuse (nil = never)
+	JobDone    *atomic.Bool     // the owning plugin run was abandoned: refuse (nil = never)
+	Policy     *models.Policy   // the scan's policy: the delay (nil = no delay)
+	Background bool             // not scan traffic: not counted in Traffic Morph
+	Source     traffic.Source   // who sends, for the Proxy page
+	Passive    *passiveFindings // gets the answers of the scan's targets (nil = nobody)
+	Limiter    *hostLimiter     // the scan's requests in flight per host (nil = no limit)
+	Stats      *runStats        // counts the plugin run's requests (nil = nobody)
 }
+
+// backgroundSource names requests of DORM that belong to no scan.
+var backgroundSource = traffic.Source{Plugin: "DORM (background)"}
 
 func (urt *UARoundTripper) refused() bool {
 	return (urt.Closed != nil && urt.Closed.Load()) || (urt.JobDone != nil && urt.JobDone.Load())
@@ -369,7 +388,11 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		morphRecordRequest(ua, urt.ViaProxy, req.URL.Hostname())
 	}
 
-	resp, err := urt.Proxied.RoundTrip(req)
+	var inspect func(*http.Response, []byte)
+	if urt.Passive != nil && urt.Passive.wants(req.URL.Hostname()) {
+		inspect = func(_ *http.Response, body []byte) { urt.Passive.inspect(req, body) }
+	}
+	resp, err := urt.send(req, inspect)
 	if err == nil && urt.MaxBody > 0 && resp.StatusCode != http.StatusSwitchingProtocols {
 		resp.Body = cappedBody{io.LimitReader(resp.Body, urt.MaxBody), resp.Body}
 	}
@@ -379,8 +402,8 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 func initFallbackClient() {
 	fallbackOnce.Do(func() {
 		t := newScanTransport(nil)
-		fallbackAnonRT = &UARoundTripper{Proxied: t, Background: true}
-		fallbackClient = models.NewScanClient(&UARoundTripper{Proxied: t, MaxBody: maxScanBody, Background: true}, models.ScanRequestTimeout, true)
+		fallbackAnonRT = &UARoundTripper{Proxied: t, Background: true, Source: backgroundSource}
+		fallbackClient = models.NewScanClient(&UARoundTripper{Proxied: t, MaxBody: maxScanBody, Background: true, Source: backgroundSource}, models.ScanRequestTimeout, true)
 	})
 }
 
