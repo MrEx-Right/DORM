@@ -23,7 +23,7 @@ func (p *TLSCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 		MaxVersion:         tls.VersionTLS11,
 	}
 
-	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 0, conf)
+	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 10*time.Second, conf)
 	if err == nil {
 		defer func() { _ = conn.Close() }()
 		state := conn.ConnectionState()
@@ -37,7 +37,7 @@ func (p *TLSCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 
 		if ver != "" {
 			// Verify connection is truly established by sending an HTTP request and reading application data
-			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
 			req := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: %s\r\n\r\n", target.IP, rc.UserAgent())
 			_, writeErr := conn.Write([]byte(req))
 			if writeErr == nil {

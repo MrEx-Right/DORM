@@ -16,7 +16,7 @@ func (p *SSLCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 	if target.Port != 443 {
 		return nil
 	}
-	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 4*time.Second, &tls.Config{InsecureSkipVerify: true})
+	conn, err := rc.DialTLS("tcp", fmt.Sprintf("%s:%d", target.IP, target.Port), 8*time.Second, &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
 		return nil
 	}
