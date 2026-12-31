@@ -381,14 +381,18 @@ func (req *Request) parallelSafe() bool {
 			return false
 		}
 	}
+	return !req.measuresTime() && !req.usesOAST()
+}
+
+func (req *Request) measuresTime() bool {
 	for _, m := range req.Matchers {
 		for _, d := range m.DSL {
 			if strings.Contains(d, "duration") {
-				return false
+				return true
 			}
 		}
 	}
-	return !req.usesOAST()
+	return false
 }
 
 // firstMatch runs fn(0..n-1) on up to workers goroutines and returns the
@@ -716,6 +720,9 @@ func (r *run) send(req *Request, it item, v vars) (*response, error) {
 	}
 	if !req.DisableCookie {
 		client.Jar = r.jar
+	}
+	if req.measuresTime() {
+		client = models.Unqueued(client)
 	}
 
 	start := time.Now()

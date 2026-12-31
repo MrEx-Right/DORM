@@ -15,6 +15,7 @@ import (
 
 // RunTimeBasedBlind tests for time-based blind SQL injection.
 func RunTimeBasedBlind(client *http.Client, baseURL string, target models.ScanTarget) *models.Vulnerability {
+	client = models.Unqueued(client)
 	sleepSeconds := 5
 
 	sleep := time.Duration(sleepSeconds) * time.Second

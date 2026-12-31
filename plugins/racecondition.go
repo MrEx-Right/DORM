@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -29,104 +30,116 @@ func (p *RaceConditionPlugin) Run(rc *models.RunContext, target models.ScanTarge
 		"/",
 	}
 
-	concurrencyLevel := 15
-	client := rc.Client()
+	const concurrency = 15
+	client := models.Unqueued(rc.Client()) // the burst must arrive together
+
+	// send returns the answer's status and its text without what changes from
+	// one answer to the next by itself (numbers, tokens). An answer that did
+	// not arrive whole is no answer: cut off at a different place each time,
+	// it looked like a race on every slow server.
+	send := func(url string) (raceAnswer, bool) {
+		req, err := http.NewRequest("POST", url, strings.NewReader(`{"id": 1, "action": "test", "amount": 1}`))
+		if err != nil {
+			return raceAnswer{}, false
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cache-Control", "no-cache")
+		resp, err := client.Do(req)
+		if err != nil {
+			return raceAnswer{}, false
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		if err != nil {
+			return raceAnswer{}, false
+		}
+		return raceAnswer{resp.StatusCode, changingText.ReplaceAllString(string(body), "#")}, true
+	}
+	// oneByOne reports whether requests sent one after the other all get the
+	// same answer.
+	oneByOne := func(url string) bool {
+		var first raceAnswer
+		for i := 0; i < 4; i++ {
+			a, ok := send(url)
+			if !ok || rc.Done() || i > 0 && a != first {
+				return false
+			}
+			first = a
+		}
+		return true
+	}
+	// burst sends the requests at once and returns how many succeeded and how
+	// many different successes there were.
+	burst := func(url string) (ok, kinds int, valid bool) {
+		var wg sync.WaitGroup
+		gate := make(chan struct{})
+		answers := make([]raceAnswer, concurrency)
+		arrived := make([]bool, concurrency)
+		for i := range answers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				answers[i], arrived[i] = send(url)
+			}()
+		}
+		close(gate)
+		wg.Wait()
+
+		seen := map[raceAnswer]bool{}
+		blocked, failed := 0, 0
+		for i, a := range answers {
+			switch {
+			case !arrived[i] || a.status >= 500:
+				failed++
+			case a.status == 409 || a.status == 429:
+				blocked++
+			case a.status >= 200 && a.status < 300:
+				ok++
+				seen[a] = true
+			}
+		}
+		return ok, len(seen), failed <= concurrency/2 && (ok == 0 || blocked == 0)
+	}
 
 	for _, endpoint := range commonEndpoints {
 		targetURL := getURL(target, endpoint)
-
-		probeReq, _ := http.NewRequest("POST", targetURL, strings.NewReader("{}"))
-		probeReq.Header.Set("Content-Type", "application/json")
-		probeResp, err := client.Do(probeReq)
-
-		if err != nil {
+		first, ok := send(targetURL)
+		if !ok || first.status == 404 || first.status == 405 {
 			continue
 		}
-		_ = probeResp.Body.Close()
-
-		if probeResp.StatusCode == 404 || probeResp.StatusCode == 405 {
+		// The page has to answer the same as long as nothing runs in
+		// parallel, before the bursts and after them, and both bursts have to
+		// upset it: otherwise it is only a page that changes.
+		if !oneByOne(targetURL) {
 			continue
 		}
-
-		// 3. Prepare the Attack (The Gate Pattern)
-		var wg sync.WaitGroup
-		startGate := make(chan struct{})
-
-		statusCodes := make([]int, concurrencyLevel)
-		bodyLengths := make([]int64, concurrencyLevel)
-
-		for i := 0; i < concurrencyLevel; i++ {
-			wg.Add(1)
-			go func(index int) {
-				defer wg.Done()
-
-				req, _ := http.NewRequest("POST", targetURL, strings.NewReader(`{"id": 1, "action": "test", "amount": 1}`))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Cache-Control", "no-cache")
-
-				<-startGate
-
-				resp, err := client.Do(req)
-				if err == nil {
-					defer func() { _ = resp.Body.Close() }()
-					statusCodes[index] = resp.StatusCode
-
-					body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-					bodyLengths[index] = int64(len(body))
-				}
-			}(i)
-		}
-
-		close(startGate)
-		wg.Wait()
-
-		successCount := 0
-		blockCount := 0
-		serverErrCount := 0
-
-		uniqueLengths := make(map[int64]int)
-
-		for i, code := range statusCodes {
-			if code == 0 {
-				continue
-			}
-
-			if code >= 200 && code < 300 {
-				successCount++
-				uniqueLengths[bodyLengths[i]]++
-			} else if code == 409 || code == 429 {
-				blockCount++
-			} else if code >= 500 {
-				serverErrCount++
-			}
-		}
-
-		if serverErrCount > concurrencyLevel/2 {
+		okCount, kinds, valid := burst(targetURL)
+		if !valid || okCount < 2 || kinds < 2 {
 			continue
 		}
-
-		if successCount > 0 && blockCount > 0 {
+		if _, again, valid := burst(targetURL); !valid || again < 2 || !oneByOne(targetURL) {
 			continue
 		}
-
-		isInteresting := false
-
-		if successCount > 1 && len(uniqueLengths) > 1 {
-			isInteresting = true
-		}
-
-		if isInteresting {
-			return &models.Vulnerability{
-				Target:      target,
-				Name:        "Race Condition / State Inconsistency",
-				Severity:    "HIGH",
-				CVSS:        7.5,
-				Description: fmt.Sprintf("The endpoint %s exhibited inconsistent behavior under high concurrency.\nSuccessful Requests (2xx): %d\nUnique Response Lengths: %d\nThis suggests that parallel requests are affecting the application state unpredictably.", endpoint, successCount, len(uniqueLengths)),
-				Solution:    "Implement database row-level locking or atomic transactions.",
-				Reference:   "CWE-362: Race Condition",
-			}
+		return &models.Vulnerability{
+			Target:      target,
+			Name:        "Race Condition / State Inconsistency",
+			Severity:    "MEDIUM",
+			CVSS:        5.9,
+			Description: fmt.Sprintf("The endpoint %s always gives the same answer to requests sent one after the other, but different ones when they arrive at once, twice in a row.\nSuccessful Requests (2xx): %d of %d\nDifferent Answers: %d\nThis suggests that parallel requests affect each other. Check by hand whether an action that is allowed once can be done several times.", endpoint, okCount, concurrency, kinds),
+			Solution:    "Implement database row-level locking or atomic transactions.",
+			Reference:   "CWE-362: Race Condition",
 		}
 	}
 
 	return nil
 }
+
+type raceAnswer struct {
+	status int
+	text   string
+}
+
+// changingText matches words with a digit in them: counters, times, ids and
+// tokens.
+var changingText = regexp.MustCompile(`[\w+/=-]*\d[\w+/=-]*`)

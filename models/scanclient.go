@@ -2,7 +2,9 @@ package models
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -10,7 +12,7 @@ import (
 
 // ScanRequestTimeout is how long one request on the scan route may take by
 // default: from when it is sent to the end of its body, not counting the WAF
-// Bypass delay in front of it.
+// Bypass delay and the wait for a free slot in front of it.
 const ScanRequestTimeout = 10 * time.Second
 
 // NewScanClient returns a client on rt (a scan route transport) whose
@@ -19,7 +21,8 @@ const ScanRequestTimeout = 10 * time.Second
 // delay the route waits before each request. With a 2-second delay and one
 // redirect, 4 of a 10-second timeout went to waiting, and a site that needed
 // 3 s per answer never answered in time: the plugin saw an error and
-// reported nothing. Here the clock stops while the route waits.
+// reported nothing. Here the clock stops while the route waits. rt may be the
+// transport of another scan client: its clock stops as well.
 //
 // Each redirect hop gets its own timeout. followRedirects false returns the
 // 3xx itself.
@@ -54,7 +57,7 @@ func (t timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.rt.RoundTrip(req)
 	}
 	ctx, cancel := context.WithCancelCause(req.Context())
-	clock := &RequestClock{left: t.d, started: time.Now()}
+	clock := &RequestClock{left: t.d, started: time.Now(), outer: RequestClockFrom(req.Context())}
 	clock.timer = time.AfterFunc(t.d, func() { cancel(errRequestTimeout) })
 	end := func() {
 		clock.stop()
@@ -105,9 +108,49 @@ func (b *timedRWBody) Close() error {
 
 type requestClockKey struct{}
 
+// IsTimeout reports whether err, the error of a request with context ctx,
+// means that the target did not answer in time.
+func IsTimeout(ctx context.Context, err error) bool {
+	if context.Cause(ctx) == errRequestTimeout {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+type unqueuedKey struct{}
+
+// Unqueued returns a copy of c whose requests do not wait for a free slot
+// among the scan's requests to the same host (the scan's shared limit). For
+// checks that measure how long an answer takes, where the wait would look
+// like the target's delay, and for checks that need their requests to arrive
+// at the same moment. They still count as requests in flight.
+func Unqueued(c *http.Client) *http.Client {
+	u := *c
+	rt := c.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	u.Transport = unqueuedTransport{rt}
+	return &u
+}
+
+type unqueuedTransport struct{ rt http.RoundTripper }
+
+func (t unqueuedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.rt.RoundTrip(req.WithContext(context.WithValue(req.Context(), unqueuedKey{}, true)))
+}
+
+// IsUnqueued reports whether req was sent by an Unqueued client.
+func IsUnqueued(req *http.Request) bool {
+	v, _ := req.Context().Value(unqueuedKey{}).(bool)
+	return v
+}
+
 // RequestClock is a scan request's timeout clock (NewScanClient). The scan
-// route pauses it while it waits the WAF Bypass delay.
+// route pauses it while it waits the WAF Bypass delay or for a free slot.
 type RequestClock struct {
+	outer   *RequestClock // of a scan client around this one, or nil
 	mu      sync.Mutex
 	timer   *time.Timer
 	left    time.Duration // time left when the clock last stopped
@@ -128,6 +171,9 @@ func (c *RequestClock) Pause() bool {
 	if c == nil {
 		return true
 	}
+	if !c.outer.Pause() {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopped || c.paused {
@@ -146,6 +192,7 @@ func (c *RequestClock) Resume() {
 	if c == nil {
 		return
 	}
+	c.outer.Resume()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopped || !c.paused {

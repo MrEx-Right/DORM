@@ -14,13 +14,15 @@ import (
 
 // RunTimeBased tests for time-based NoSQLi via Server-Side JavaScript evaluation ($where).
 func RunTimeBased(client *http.Client, baseURL string, target models.ScanTarget) *models.Vulnerability {
+	client = models.Unqueued(client)
 	// 1. Establish baseline latency
 	startBase := time.Now()
 	respBase, err := client.Get(baseURL + "/?q=dorm_baseline_check_999")
 	baseLatency := time.Since(startBase)
-	if err == nil && respBase != nil {
-		_ = respBase.Body.Close()
+	if err != nil {
+		return nil // no baseline: nothing can be compared
 	}
+	_ = respBase.Body.Close()
 
 	endpoints := []string{"/api/users", "/search", "/items", "/products", "/"}
 	params := []string{"q", "search", "id", "filter", "user"}
@@ -44,18 +46,20 @@ func RunTimeBased(client *http.Client, baseURL string, target models.ScanTarget)
 				startAtk := time.Now()
 				respAtk, errAtk := client.Get(targetURL)
 				atkLatency := time.Since(startAtk)
-				if errAtk == nil && respAtk != nil {
-					_ = respAtk.Body.Close()
+				if errAtk != nil {
+					continue // no answer is not a delay
 				}
+				_ = respAtk.Body.Close()
 
 				if atkLatency >= threshold {
 					// Verify with a second test to avoid false positives
 					startVerify := time.Now()
 					respVerify, errVerify := client.Get(targetURL)
 					verifyLatency := time.Since(startVerify)
-					if errVerify == nil && respVerify != nil {
-						_ = respVerify.Body.Close()
+					if errVerify != nil {
+						continue
 					}
+					_ = respVerify.Body.Close()
 
 					if verifyLatency >= threshold {
 						return &models.Vulnerability{

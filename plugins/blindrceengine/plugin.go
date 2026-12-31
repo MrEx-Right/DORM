@@ -14,7 +14,7 @@ func (p *BlindRCEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 		return nil
 	}
 
-	client := rc.Client()
+	client := models.Unqueued(rc.Client()) // timing
 	baseURL := models.GetURL(target, "")
 
 	// Pre-generate both probe sets (2s and 7s)
