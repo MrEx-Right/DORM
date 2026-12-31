@@ -48,7 +48,7 @@ func GetErrorPayloads(wafType string) []string {
 
 		// Comment obfuscation
 		"'/**/OR/**/'1'='1",
-		"'%09OR%09'1'='1",
+		"'\tOR\t'1'='1",
 		"' /*!OR*/ '1'='1",
 		"'/*!50000OR*/'1'='1",
 
