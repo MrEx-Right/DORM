@@ -69,12 +69,25 @@ func (p *EDBPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	results := models.SearchExploitDB(cleanBanner)
 
 	if len(results) > 0 {
+		// By the worst the exploits do. The version is what the service says
+		// of itself: distributions fix a hole without changing it.
+		name, severity, cvss := "Known Exploit for Service Version (EDB)", "MEDIUM", 5.3
+		var list []string
+		for _, e := range results {
+			switch {
+			case models.ExploitRunsCode(e):
+				name, severity, cvss = "Critical Exploit Detection (EDB)", "CRITICAL", 9.8
+			case e.Type != "dos" && severity == "MEDIUM":
+				severity, cvss = "HIGH", 7.5
+			}
+			list = append(list, fmt.Sprintf("FOUND: %s\n   Link: https://www.exploit-db.com/exploits/%s", e.Title, e.ID))
+		}
 		return &models.Vulnerability{
 			Target:      target,
-			Name:        "Critical Exploit Detection (EDB)",
-			Severity:    "CRITICAL",
-			CVSS:        9.8,
-			Description: fmt.Sprintf("Exploit-DB records found for service version (%s):\n\n%s", cleanBanner, strings.Join(results, "\n\n")),
+			Name:        name,
+			Severity:    severity,
+			CVSS:        cvss,
+			Description: fmt.Sprintf("Exploit-DB records found for service version (%s):\n\n%s\n\nThis rests on the version in the banner. A distribution package can carry the fix under the old number.", cleanBanner, strings.Join(list, "\n\n")),
 			Solution:    "Update the service version or apply security patches immediately.",
 			Reference:   "https://www.exploit-db.com/",
 		}

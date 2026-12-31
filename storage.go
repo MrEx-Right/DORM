@@ -4,12 +4,9 @@ import (
 	"DORM/models"
 	"DORM/sitemapper"
 	"DORM/templates"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +27,7 @@ type ScanRecord struct {
 	Vulnerabilities []*models.Vulnerability `json:"vulnerabilities"`
 	TotalVulns      int                     `json:"total_vulns"`
 	SeverityStats   map[string]int          `json:"severity_stats"`
-	Timeouts        []PluginTimeout         `json:"timeouts,omitempty"` // plugin runs stopped at their time limit
+	Timeouts        []PluginTimeout         `json:"timeouts,omitempty"` // plugin runs stopped at their time limit, or without answers
 }
 
 type DBScanRecord struct {
@@ -516,97 +513,4 @@ func dbSiteMapToModel(r *DBSiteMap) *sitemapper.SiteMap {
 	}
 
 	return sm
-}
-
-// ==========================================
-// EXPLOIT-DB INTEGRATION AND SEARCH ENGINE
-// ==========================================
-
-type Exploit struct {
-	ID          string
-	Description string
-}
-
-var (
-	exploitDatabase []Exploit
-	isExploitLoaded bool
-	exploitMutex    sync.Mutex
-)
-
-func LoadExploitDB() error {
-	exploitMutex.Lock()
-	defer exploitMutex.Unlock()
-
-	if isExploitLoaded {
-		return nil
-	}
-
-	fmt.Println("[*] Downloading Exploit-DB database (files_exploits.csv)...")
-
-	url := "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv"
-	client := &http.Client{Timeout: 30 * time.Second}
-
-	resp, err := client.Get(url)
-	if err != nil {
-		return fmt.Errorf("download error: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	reader := csv.NewReader(resp.Body)
-	records, err := reader.ReadAll()
-	if err != nil {
-		return fmt.Errorf("CSV reading error: %v", err)
-	}
-
-	for i, record := range records {
-		if i == 0 {
-			continue
-		}
-		if len(record) < 3 {
-			continue
-		}
-		exploitDatabase = append(exploitDatabase, Exploit{
-			ID:          record[0],
-			Description: strings.ToLower(record[2]),
-		})
-	}
-
-	isExploitLoaded = true
-	fmt.Printf("[+] Exploit-DB Ready! %d records loaded into RAM.\n", len(exploitDatabase))
-	return nil
-}
-
-func SearchExploitDB(query string) []string {
-	if !isExploitLoaded {
-		_ = LoadExploitDB()
-	}
-
-	query = strings.ToLower(query)
-	searchTerms := strings.Fields(query)
-
-	var results []string
-	count := 0
-
-	for _, item := range exploitDatabase {
-		match := true
-
-		for _, term := range searchTerms {
-			if !strings.Contains(item.Description, term) {
-				match = false
-				break
-			}
-		}
-
-		if match {
-			link := fmt.Sprintf("https://www.exploit-db.com/exploits/%s", item.ID)
-			results = append(results, fmt.Sprintf("FOUND: %s\n   Link: %s", item.Description, link))
-
-			count++
-			if count >= 5 {
-				break
-			}
-		}
-	}
-
-	return results
 }

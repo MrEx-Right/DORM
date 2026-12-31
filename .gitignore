@@ -1,9 +1,12 @@
 dorm_engine.db
+dorm_traffic.tmp
 update.txt
 DORM.exe
 /dorm
 cve/cve_full.json
 cve/cve_full.json.*
+exploitdb.csv
+exploitdb.csv.*
 plugins/promptinjectionengine/synced_payloads.json
 .claude
 nuclei-templates/

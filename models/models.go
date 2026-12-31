@@ -159,7 +159,22 @@ var DeepScanTarget func(targetURL string) *TechProfile = func(string) *TechProfi
 var DeepScanTargetContext func(ctx context.Context, targetURL string) *TechProfile = func(context.Context, string) *TechProfile { return &TechProfile{} }
 var SearchLocalCVEs func(product, version string) []LocalCVE = func(string, string) []LocalCVE { return nil }
 var GetCVEByID func(id string) *LocalCVE = func(string) *LocalCVE { return nil }
-var SearchExploitDB func(query string) []string = func(string) []string { return nil }
+var SearchExploitDB func(banner string) []Exploit = func(string) []Exploit { return nil }
+
+// Exploit is one Exploit-DB entry.
+type Exploit struct {
+	ID    string
+	Title string
+	Type  string // remote, webapps, dos, local, hardware
+}
+
+var runsCode = regexp.MustCompile(`(?i)(code|command) (execution|injection)|buffer over(flow|run)|backdoor|\(RCE\)`)
+
+// ExploitRunsCode reports whether the exploit runs code on the target, going
+// by its title.
+func ExploitRunsCode(e Exploit) bool {
+	return e.Type != "dos" && runsCode.MatchString(e.Title)
+}
 
 // ==========================================
 // SHARED HELPERS FOR ENGINE SUB-PACKAGES
