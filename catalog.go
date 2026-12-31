@@ -13,6 +13,7 @@ import (
 	"DORM/plugins/sqliengine"
 	"DORM/plugins/ssrfengine"
 	"DORM/plugins/sstiengine"
+	"DORM/plugins/subreaper"
 	"DORM/plugins/wafengine"
 	"DORM/plugins/xssengine"
 	"slices"
@@ -141,7 +142,7 @@ var pluginCatalog = buildCatalog([]pd{
 	plugin("smtp-relay", catCloud, func() models.ScannerPlugin { return &plugins.SMTPRelayPlugin{} }),
 	plugin("api-key", catVuln, func() models.ScannerPlugin { return &plugins.APIKeyPlugin{} }),
 	plugin("secret-harvester", catVuln, func() models.ScannerPlugin { return &plugins.SecretHarvesterPlugin{} }),
-	plugin("subdomain-takeover", catAuth, func() models.ScannerPlugin { return &plugins.TakeoverPlugin{} }),
+	plugin("subdomain-takeover", catAuth, func() models.ScannerPlugin { return &subreaper.TakeoverPlugin{} }),
 	plugin("viewstate", catAuth, func() models.ScannerPlugin { return &plugins.ViewStatePlugin{} }),
 	plugin("laravel-env", catMisconfig, func() models.ScannerPlugin { return &plugins.LaravelEnvPlugin{} }),
 	plugin("coldfusion", catMisconfig, func() models.ScannerPlugin { return &plugins.ColdFusionPlugin{} }),
