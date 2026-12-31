@@ -44,6 +44,14 @@ func RunMongoJSONInjection(client *http.Client, baseURL string, target models.Sc
 			attackLen := len(respBytes)
 
 			if (baseCode != 200 && attackCode == 200) || (attackLen > baseLen+100) {
+				ctl, err := client.Post(targetURL, "application/json", strings.NewReader(noOperator(pl.Body)))
+				if err != nil {
+					continue
+				}
+				if ctlLen := len(models.ReadBody(ctl, 65536)); ctl.StatusCode == attackCode && ctlLen > attackLen-100 {
+					continue // any object gets this answer: the operator did nothing
+				}
+
 				// Check response body for auth success indicators
 				bodyStr := strings.ToLower(string(respBytes))
 				isAuthSuccess := strings.Contains(bodyStr, "token") ||

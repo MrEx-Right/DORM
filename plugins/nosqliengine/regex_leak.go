@@ -43,6 +43,13 @@ func RunRegexLeak(client *http.Client, baseURL string, target models.ScanTarget)
 
 			// If wildcard returns significantly more data than baseline, it's a leak
 			if attackLen > (baseLen + 200) {
+				ctl, err := client.Get(noOperator(attackReqURL))
+				if err != nil {
+					continue
+				}
+				if ctlLen := len(models.ReadBody(ctl, 65536)); ctl.StatusCode == attackResp.StatusCode && ctlLen > attackLen-200 {
+					continue // the page ignores the parameter
+				}
 				return &models.Vulnerability{
 					Target:   target,
 					Name:     "NoSQL Injection ($regex Data Leak / Enumeration)",

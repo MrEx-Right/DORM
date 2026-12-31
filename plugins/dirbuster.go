@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -134,30 +135,74 @@ fileLoop:
 	// 404 pages often name the requested path ("Sorry, /x does not exist"):
 	// the two lengths tell how much the page grows per character of path,
 	// so the expected soft-404 length is known for every word.
-	calibPath := fmt.Sprintf("/dorm-calibration-%d-nonexistent", time.Now().UnixNano())
-	calibPath2 := calibPath + "-with-a-longer-tail"
+	//
+	// The answer often depends on the extension: an app may give every
+	// unknown *.js the same script and every other path its index page. So
+	// an extension is measured on its own, the first time a word with it
+	// answers 200.
+	calibBase := fmt.Sprintf("/dorm-calibration-%d-nonexistent", time.Now().UnixNano())
 	calibLen := func(path string) (int, bool) {
-		resp, err := rc.Client().Get(getURL(target, path))
-		if err != nil {
-			return 0, false
+		for try := 0; ; try++ {
+			resp, err := rc.Client().Get(getURL(target, path))
+			if err == nil {
+				body, readErr := io.ReadAll(io.LimitReader(resp.Body, 65536))
+				_ = resp.Body.Close()
+				if readErr == nil {
+					return len(body), resp.StatusCode == 200 || resp.StatusCode == 403
+				}
+			}
+			if try == 1 || rc.Done() {
+				return 0, false
+			}
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 65536))
-		_ = resp.Body.Close()
-		return len(body), readErr == nil && (resp.StatusCode == 200 || resp.StatusCode == 403)
 	}
-	lenA, okA := calibLen(calibPath)
-	lenB, okB := calibLen(calibPath2)
-	calibNoisy := okA && okB
-	perChar := float64(lenB-lenA) / float64(len(calibPath2)-len(calibPath))
-	isSoft404 := func(path string, bodyLen int) bool {
-		if !calibNoisy {
-			return false
+	type calibration struct {
+		once    sync.Once
+		noisy   bool // paths that do not exist answer 200 or 403
+		pathLen int
+		bodyLen int
+		perChar float64
+	}
+	var calibMu sync.Mutex
+	calibrations := map[string]*calibration{}
+	calibrate := func(ext string) *calibration {
+		calibMu.Lock()
+		c := calibrations[ext]
+		if c == nil {
+			c = &calibration{}
+			calibrations[ext] = c
 		}
-		want := float64(lenA) + perChar*float64(len(path)-len(calibPath))
-		if want > 65536 {
-			want = 65536
+		calibMu.Unlock()
+		c.once.Do(func() {
+			short, long := calibBase+ext, calibBase+"-with-a-longer-tail"+ext
+			lenA, okA := calibLen(short)
+			if !okA {
+				return
+			}
+			lenB, okB := calibLen(long)
+			c.noisy = okB
+			c.pathLen, c.bodyLen = len(short), lenA
+			c.perChar = float64(lenB-lenA) / float64(len(long)-len(short))
+		})
+		return c
+	}
+	calibrate("")
+	isSoft404 := func(word string, bodyLen int) bool {
+		exts := []string{""}
+		if ext := path.Ext(word); len(ext) > 1 {
+			exts = append(exts, ext)
 		}
-		return math.Abs(float64(bodyLen)-want) <= 1
+		for _, ext := range exts {
+			c := calibrate(ext)
+			if !c.noisy {
+				continue
+			}
+			want := math.Min(float64(c.bodyLen)+c.perChar*float64(len(word)-c.pathLen), 65536)
+			if math.Abs(float64(bodyLen)-want) <= 1 {
+				return true
+			}
+		}
+		return false
 	}
 
 	// The home page itself: a path that answers with the same page

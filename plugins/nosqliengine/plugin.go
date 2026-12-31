@@ -65,7 +65,19 @@ func (p *NoSQLPlugin) Run(rc *models.RunContext, target models.ScanTarget) *mode
 			lenAttack := len(bodyAttack)
 			codeAttack := respAttack.StatusCode
 
-			if codeBase != 200 && codeAttack == 200 {
+			// The same request with an operator that does not exist: a page
+			// that ignores the parameter, or only stumbles over its plain
+			// value, answers both alike.
+			same := func() bool {
+				ctl, err := client.Get(fmt.Sprintf("%s?%s", targetURL, noOperator(attackQuery)))
+				if err != nil {
+					return true
+				}
+				ctlLen := len(models.ReadBody(ctl, 65536))
+				return ctl.StatusCode == codeAttack && ctlLen > lenAttack-200
+			}
+
+			if codeBase != 200 && codeAttack == 200 && !same() {
 				return &models.Vulnerability{
 					Target:   target,
 					Name:     "NoSQL Injection (Operator: $ne — Auth Bypass)",
@@ -80,7 +92,7 @@ func (p *NoSQLPlugin) Run(rc *models.RunContext, target models.ScanTarget) *mode
 				}
 			}
 
-			if lenAttack > (lenBase + 200) {
+			if lenAttack > (lenBase+200) && !same() {
 				return &models.Vulnerability{
 					Target:   target,
 					Name:     "NoSQL Injection ($ne Data Leak)",
@@ -191,6 +203,17 @@ func runFormInjection(client *http.Client, baseURL string, target models.ScanTar
 			attackCode := attackResp.StatusCode
 
 			if baseCode != 200 && attackCode == 200 {
+				ctlData := url.Values{}
+				ctlData.Set(noOperator(param+"[$ne]"), "invalid_dorm_x9")
+				ctlData.Set(noOperator("password[$ne]"), "invalid_dorm_x9")
+				ctl, err := client.Post(targetURL, "application/x-www-form-urlencoded", strings.NewReader(ctlData.Encode()))
+				if err != nil {
+					continue
+				}
+				_ = ctl.Body.Close()
+				if ctl.StatusCode == 200 {
+					continue // any object gets through: the operator did nothing
+				}
 				return &models.Vulnerability{
 					Target:   target,
 					Name:     "NoSQL Injection (POST Form — $ne Operator)",
@@ -245,6 +268,10 @@ func runSpiderIntegration(client *http.Client, target models.ScanTarget) *models
 				body := models.ReadBody(resp, 65536)
 
 				if loginBypassed(ctl, ctlBody, resp, body) {
+					none, err := client.Post(ep.URL, "application/json", strings.NewReader(noOperator(pl.Body)))
+					if err != nil || loginBypassed(ctl, ctlBody, none, models.ReadBody(none, 65536)) {
+						continue
+					}
 					return &models.Vulnerability{
 						Target:   target,
 						Name:     "NoSQL Injection (Spider-Discovered POST Endpoint)",
@@ -262,6 +289,12 @@ func runSpiderIntegration(client *http.Client, target models.ScanTarget) *models
 		}
 	}
 	return nil
+}
+
+// noOperator turns the MongoDB operators in a payload into names MongoDB does
+// not know: the control that shows whether the operator made the difference.
+func noOperator(payload string) string {
+	return strings.ReplaceAll(payload, "$", "dorm_")
 }
 
 // controlLoginBody is a login with ordinary, certainly wrong credentials:

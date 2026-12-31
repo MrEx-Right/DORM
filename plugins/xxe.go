@@ -32,6 +32,9 @@ func (p *XXEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	}
 
 	// ── XML payloads ─────────────────────────────────────────────────
+	// External entities only. A parser that expands an entity defined in the
+	// document itself is not vulnerable, and a page that writes the XML back
+	// looks the same.
 	type XXEPayload struct {
 		Name    string
 		XML     string
@@ -42,16 +45,6 @@ func (p *XXEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 	}
 
 	payloads := []XXEPayload{
-		{
-			Name: "XXE: Blind Entity Reflection",
-			XML: `<?xml version="1.0" encoding="ISO-8859-1"?>` +
-				`<!DOCTYPE foo [<!ELEMENT foo ANY><!ENTITY xxe "DORM_XXE_8x9k">]>` +
-				`<foo>&xxe;</foo>`,
-			Sig:  "DORM_XXE_8x9k",
-			Desc: "XML entity reflection test — parser processes external entities.",
-			Sev:  "MEDIUM",
-			CVSS: 7.5,
-		},
 		{
 			Name: "XXE: Local File Read (Linux /etc/passwd)",
 			XML: `<?xml version="1.0" encoding="ISO-8859-1"?>` +
@@ -138,6 +131,11 @@ func (p *XXEPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 131072))
 		_ = resp.Body.Close()
 		if !strings.Contains(string(bodyBytes), pl.Sig) {
+			return nil
+		}
+		// The page may hold that text by itself.
+		ctl, err := client.Post(j.url, j.ct, strings.NewReader(`<?xml version="1.0" encoding="ISO-8859-1"?><foo>dorm</foo>`))
+		if err != nil || strings.Contains(models.ReadBody(ctl, 131072), pl.Sig) {
 			return nil
 		}
 		if j.spider {
