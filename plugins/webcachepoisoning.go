@@ -109,7 +109,7 @@ func (p *WebCachePoisoningPlugin) Run(rc *models.RunContext, target models.ScanT
 					CVSS:        cvss,
 					Description: desc,
 					Solution:    "Disable unkeyed headers if not strictly necessary. If they are required for routing, ensure they are explicitly added to the 'Vary' header (Cache-Key) to prevent caching malicious inputs.",
-					Reference:   "PortSwigger: Web Cache Poisoning / CWE-444",
+					Reference:   "CWE-349 / RFC 9111 §7.1",
 				}
 			}
 		}

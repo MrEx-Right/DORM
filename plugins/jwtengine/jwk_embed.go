@@ -37,7 +37,7 @@ func RunJWKEmbedAttack(target models.ScanTarget, origPayloadB64 string, testToke
 			Description: "Server accepted a JWT containing an embedded JWK (JSON Web Key) in the header.\n" +
 				"Attacker can supply their own public key and sign tokens with the corresponding private key.",
 			Solution:  "Ignore 'jwk' header parameter. Only verify against pre-configured trusted keys.",
-			Reference: "CVE-2018-0114 / PortSwigger JWT JWK Injection",
+			Reference: "CVE-2018-0114 / CWE-347",
 		}
 	}
 	return nil

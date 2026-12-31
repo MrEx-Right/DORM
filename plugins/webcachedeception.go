@@ -132,7 +132,7 @@ func (p *WCDPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models
 				CVSS:        cvss,
 				Description: desc,
 				Solution:    "Configure the cache/CDN to key on the full request path (including query string), not just the file extension, and explicitly exclude dynamic/authenticated routes from caching. Ensure the backend rejects or 404s requests where a static-looking segment is appended to a dynamic route rather than silently routing them the same.",
-				Reference:   "PortSwigger: Web Cache Deception / CWE-524",
+				Reference:   "CWE-524",
 			}
 		}
 	}

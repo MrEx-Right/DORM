@@ -110,7 +110,7 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 	connect := func() (net.Conn, error) {
 		address := net.JoinHostPort(target.IP, strconv.Itoa(target.Port))
 		if target.Port == 443 || target.Port == 8443 {
-			return rc.DialTLS("tcp", address, 5*time.Second, &tls.Config{InsecureSkipVerify: true})
+			return rc.DialTLS("tcp", address, 8*time.Second, &tls.Config{InsecureSkipVerify: true})
 		}
 		return rc.DialTimeout("tcp", address, 5*time.Second)
 	}
@@ -222,7 +222,7 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 						CVSS:        9.8,
 						Description: fmt.Sprintf("The server answered the body of a POST with a valid Content-Length as a request of its own: the smuggled GET for %q got its own 404/405. Any front-end that honors the Content-Length (or a browser, for client-side desync) is desynced by such a request.\n\nPayload:\n%s", smugglePath, attackPayload),
 						Solution:    solution,
-						Reference:   "PortSwigger: HTTP Request Smuggling",
+						Reference:   "CWE-444 / RFC 9112 §11.2",
 					}
 				}
 			}
@@ -272,9 +272,9 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 					Name:        "HTTP Request Smuggling: Timing Anomaly (" + attackName + ", unconfirmed)",
 					Severity:    "INFO",
 					CVSS:        0,
-					Description: fmt.Sprintf("Three times out of three, on fresh connections, the %s attack request was answered and a follow-up request for \"/\" on the same connection then got no response within 5 seconds, while after a cleanly framed POST of the same size the same request was answered within 2 seconds each time.\n\nThis is what a back-end left waiting for bytes by a desync looks like, but also what a WAF or IPS that holds connections after a malformed Transfer-Encoding header looks like. No smuggled response was observed, so this is not reported as a vulnerability; confirm manually (e.g. Burp's HTTP Request Smuggler) before acting on it.\n\nAttack payload:\n%s", attackName, attackPayload),
+					Description: fmt.Sprintf("Three times out of three, on fresh connections, the %s attack request was answered and a follow-up request for \"/\" on the same connection then got no response within 5 seconds, while after a cleanly framed POST of the same size the same request was answered within 2 seconds each time.\n\nThis is what a back-end left waiting for bytes by a desync looks like, but also what a WAF or IPS that holds connections after a malformed Transfer-Encoding header looks like. No smuggled response was observed, so this is not reported as a vulnerability; confirm manually before acting on it.\n\nAttack payload:\n%s", attackName, attackPayload),
 					Solution:    solution,
-					Reference:   "PortSwigger: HTTP Request Smuggling",
+					Reference:   "CWE-444 / RFC 9112 §11.2",
 				}
 			}
 			return nil
@@ -296,7 +296,7 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 				CVSS:        9.8,
 				Description: fmt.Sprintf("A follow-up request for \"/\" on the same connection was answered with the smuggled request's response (a %d naming %q, marker %q) instead of its own — the %s request desynced the connection.\n\nAttack payload:\n%s", got.status, smugglePath, marker, attackName, attackPayload),
 				Solution:    solution,
-				Reference:   "PortSwigger: HTTP Request Smuggling",
+				Reference:   "CWE-444 / RFC 9112 §11.2",
 			}
 		}
 		if got.status != 404 && got.status != 405 {
@@ -319,7 +319,7 @@ func (p *RequestSmugglingPlugin) Run(rc *models.RunContext, target models.ScanTa
 			CVSS:        8.1,
 			Description: fmt.Sprintf("Twice, a follow-up request for \"/\" on the same connection got %d after the %s attack, while after a cleanly framed POST it gets its normal answer — the answer to the smuggled request for %q was handed to it. The 404 page does not name the path, so this is not tied to the marker; verify manually.\n\nAttack payload:\n%s", got.status, attackName, smugglePath, attackPayload),
 			Solution:    solution,
-			Reference:   "PortSwigger: HTTP Request Smuggling",
+			Reference:   "CWE-444 / RFC 9112 §11.2",
 		}
 	}
 

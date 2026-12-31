@@ -50,7 +50,7 @@ func (p *HostHeaderPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 					canary, resp.StatusCode, snippetAround(body, loc[0], loc[1], 60),
 				),
 				Solution:  "Build absolute URLs from a configured canonical host, not from the request's Host header; reject requests whose Host is not on an allow-list.",
-				Reference: "PortSwigger: HTTP Host header attacks / CWE-644",
+				Reference: "CWE-644",
 			}
 		}
 	}
@@ -67,7 +67,7 @@ func (p *HostHeaderPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 					resp.StatusCode, canary, resp.Header.Get("Location"),
 				),
 				Solution:  "Redirect to a configured canonical host instead of echoing the request's Host header.",
-				Reference: "PortSwigger: HTTP Host header attacks",
+				Reference: "CWE-644",
 			}
 		}
 	}

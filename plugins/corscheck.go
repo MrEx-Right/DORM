@@ -119,7 +119,7 @@ func (p *CORSCheckPlugin) Run(rc *models.RunContext, target models.ScanTarget) *
 			CVSS:        highestCVSS,
 			Description: strings.Join(cleanVulns, "\n"),
 			Solution:    "1. Avoid using wildcard (*) with credentials.\n2. Whitelist trusted origins explicitly.\n3. If reflecting origin, verify it against a server-side whitelist regex.\n4. Always send 'Vary: Origin' header to prevent cache poisoning.",
-			Reference:   "PortSwigger: CORS Vulnerabilities / OWASP API Security",
+			Reference:   "CWE-942 / OWASP API Security",
 		}
 	}
 

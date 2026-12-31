@@ -56,7 +56,7 @@ func RunAlgConfusionAttack(rt http.RoundTripper, target models.ScanTarget, baseU
 				"The public key (obtainable from JWKS endpoint) was used as the HMAC secret,\n" +
 				"bypassing signature verification entirely. Full account takeover possible.",
 			Solution:  "Enforce algorithm type in JWT verification. Never mix asymmetric/symmetric key validators.",
-			Reference: "CVE-2016-5431 / PortSwigger JWT Algorithm Confusion",
+			Reference: "CVE-2016-5431 / RFC 8725 §2.1",
 		}
 	}
 	return nil
