@@ -15,7 +15,7 @@ function groupResultsByTarget(results) {
     const indexByKey = new Map();
 
     results.forEach(r => {
-        const key = (r.Target && r.Target.IP) ? `${r.Target.IP}:${r.Target.Port}` : 'Unknown Target';
+        const key = (r.Target && r.Target.IP) ? targetLabel(r.Target.IP, r.Target.Port) : 'Unknown Target';
         if (!indexByKey.has(key)) {
             indexByKey.set(key, groups.length);
             groups.push({ label: key, items: [] });

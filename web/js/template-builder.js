@@ -315,6 +315,7 @@ function startTemplateScan() {
         showToast('Enter a target first.', 'warn');
         return;
     }
+    if (upstreamProxyMissing()) return;
     const targetString = targetsArray.join(',');
 
     tplRunCount = 0;
@@ -335,7 +336,7 @@ function startTemplateScan() {
         document.getElementById('tplScanTimer').innerText = `${m}:${s}`;
     }, 1000);
 
-    const url = `/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent('__dorm_templates_only__')}&customTemplates=${encodeURIComponent(ids.join(','))}`;
+    const url = `/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent('__dorm_templates_only__')}&customTemplates=${encodeURIComponent(ids.join(','))}&${morphRouteQuery()}`;
     tplScanEventSource = new EventSource(url);
 
     tplScanEventSource.onmessage = (e) => {

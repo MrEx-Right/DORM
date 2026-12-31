@@ -2261,6 +2261,141 @@
         .tm-stat-num { font-size: 22px; font-weight: 700; color: #fff; font-family: 'Consolas', monospace; }
         .tm-stat-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--text-dim); margin-top: 4px; font-weight: 600; }
 
+        /* PROXY PAGE */
+        /* Nav icon: a lane out and a lane back, each with a packet. While a scan
+           sends requests (.px-live, set with Traffic Morph's), the blue request
+           shoots out along the top, and the green answer comes back below. */
+        .nav-item i.px-lanes { display: inline-flex; justify-content: center; align-items: center; }
+        .px-lanes svg { width: 18px; height: 15px; overflow: visible; }
+        .px-lanes * { transition: none; }
+        .px-lanes .lane { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+        .px-lanes .packet { fill: currentColor; transform-box: fill-box; }
+        .px-lanes .packet.out { transform-origin: left center; }
+        .px-lanes .packet.back { transform-origin: right center; }
+        .nav-item.px-live .px-lanes .lane { opacity: 0.45; }
+        .nav-item.px-live .px-lanes .out { fill: #60A5FA; filter: drop-shadow(0 0 3px rgba(96, 165, 250, 0.9)); animation: pxOut 1.3s infinite; }
+        .nav-item.px-live .px-lanes .back { fill: #34D399; filter: drop-shadow(0 0 3px rgba(52, 211, 153, 0.9)); animation: pxBack 1.3s infinite; }
+
+        @keyframes pxOut {
+            0%   { transform: translateX(-2px) scale(0.2); opacity: 0; animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+            10%  { transform: translateX(0) scale(1); opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
+            32%  { transform: translateX(8px) scale(1.35, 0.75); opacity: 1; }
+            48%  { transform: translateX(17px) scale(0.7, 1); opacity: 1; }
+            54%, 100% { transform: translateX(19px) scale(0.2); opacity: 0; }
+        }
+
+        @keyframes pxBack {
+            0%, 46% { transform: translateX(2px) scale(0.2); opacity: 0; animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+            56%  { transform: translateX(0) scale(1); opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
+            78%  { transform: translateX(-8px) scale(1.35, 0.75); opacity: 1; }
+            94%  { transform: translateX(-17px) scale(0.7, 1); opacity: 1; }
+            100% { transform: translateX(-19px) scale(0.2); opacity: 0; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .nav-item.px-live .px-lanes .packet { animation: none; }
+        }
+
+        .px-head { gap: 16px; padding: 20px 24px; }
+        .px-head h2 { margin: 0; font-size: 20px; font-weight: 700; color: #fff; }
+        .px-head p { margin: 6px 0 0 0; color: var(--text-dim); font-size: 13px; }
+        .px-bar > div:first-child { flex: 1 1 340px; }
+        .px-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
+        .px-switch input:checked + .tm-switch-track { background: var(--danger-subtle-bg); border-color: var(--danger); }
+        .px-switch input:checked + .tm-switch-track .tm-switch-knob { background: var(--danger); }
+        .px-upstream { justify-content: flex-start; border-top: 1px solid var(--panel-border); padding-top: 16px; }
+        .px-upstream input[type="text"], .px-filters input[type="text"] {
+            flex: 1 1 260px;
+            min-width: 0;
+            background: var(--surface-2);
+            color: var(--text-main);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-md);
+            padding: 9px 12px;
+            font-family: 'Consolas', monospace;
+            font-size: 13px;
+            outline: none;
+        }
+        .px-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 10px; font-size: 12px; }
+        .px-filters select { max-width: 240px; }
+        .px-chip {
+            padding: 6px 12px;
+            font-size: 12px;
+            border-radius: 999px;
+            color: #93C5FD;
+            background: var(--accent-subtle-bg);
+            border-color: var(--accent-border);
+        }
+
+        .px-list { height: 42vh; min-height: 220px; overflow: auto; outline: none; }
+        .px-list:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-border); }
+        .px-table { width: 100%; min-width: 1060px; margin: 0; border: none; overflow: visible; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+        .px-table * { transition: none; }
+        .px-table th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: var(--surface-2);
+            color: var(--text-dim);
+            text-align: left;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 9px 10px;
+        }
+        .px-table td {
+            padding: 6px 10px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .px-table tbody tr { cursor: pointer; }
+        .px-table tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+        .px-table tbody tr.selected { background: var(--accent-subtle-bg); }
+        .px-table .px-empty, .px-table .px-empty:hover { cursor: default; background: none; }
+        .px-table .px-empty td { text-align: center; padding: 60px 10px; color: var(--text-dim); }
+        .px-table .px-num { text-align: right; color: var(--text-dim); }
+        .px-table .px-url { font-family: 'Consolas', monospace; }
+        #pxOlder { margin: 12px auto; }
+        .px-dim { color: var(--text-dim); }
+        .px-good { color: #34D399; }
+        .px-info { color: #60A5FA; }
+        .px-warn { color: #FBBF24; }
+        .px-bad { color: #F87171; }
+
+        .px-detail-head { display: flex; align-items: center; gap: 12px; margin: 18px 0 10px; font-size: 14px; min-height: 30px; }
+        .px-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .px-panes > * { min-width: 0; }
+        .px-panes .sm-panel-header > span { flex: 1; }
+        .px-panes .sm-panel-header { flex-wrap: wrap; }
+        .px-panes .tm-seg { flex-shrink: 0; }
+        .px-panes .tm-seg button { padding: 5px 10px; }
+        .px-note { padding: 9px 16px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--panel-border); overflow-wrap: anywhere; }
+        .px-note:empty { display: none; }
+        .px-pre {
+            margin: 0;
+            padding: 14px 16px;
+            max-height: 60vh;
+            min-height: 200px;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-family: 'Consolas', monospace;
+            font-size: 12.5px;
+            line-height: 1.55;
+            outline: none;
+        }
+        .px-pre .px-line { color: #fff; font-weight: 700; }
+        .px-pre .px-hname { color: #93C5FD; }
+        .px-talk .sm-panel-header > span { flex: 1; }
+        .px-talk .tm-seg button { padding: 5px 10px; }
+        .px-step { display: block; border-left: 3px solid #34D399; padding: 2px 0 2px 12px; margin-bottom: 12px; }
+        .px-step.px-from-dorm { border-color: #60A5FA; }
+        .px-step.px-event { border-color: var(--border-default); }
+        .px-step > b { color: #34D399; }
+        .px-step.px-from-dorm > b { color: #60A5FA; }
+        @media (max-width: 1100px) { .px-panes { grid-template-columns: 1fr; } }
+
         .tm-actions-list { display: flex; flex-direction: column; gap: 8px; }
         .tm-action-row { display: grid; grid-template-columns: 80px 170px 1fr; gap: 10px; font-size: 12.5px; align-items: baseline; }
 
@@ -2291,9 +2426,16 @@
         .timeout-notice { background: var(--warning-subtle-bg); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-lg);
             padding: 12px 16px; margin: 0 0 18px; color: #FDE68A; font-size: 13px; }
         .timeout-notice-head { font-weight: 700; display: flex; gap: 8px; align-items: center; }
-        .timeout-notice ul { margin: 8px 0 6px; padding-left: 22px; color: #E5E7EB; }
         .timeout-notice-hint { color: var(--text-dim); font-size: 12px; }
         .timeout-notice-dim { color: var(--text-tertiary); }
+        .run-notice { margin: 14px 0; font-size: 12px; color: var(--text-dim); }
+        .run-notice summary { cursor: pointer; width: fit-content; }
+        .run-notice summary:hover { color: #E5E7EB; }
+        .run-notice summary i { color: #F59E0B; margin: 0 4px; }
+        .run-notice-body { margin: 6px 0 0 6px; padding-left: 14px; border-left: 2px solid rgba(245, 158, 11, 0.4);
+            max-height: 220px; overflow-y: auto; }
+        .run-notice-title { color: #E5E7EB; margin-top: 6px; }
+        .run-notice ul { margin: 4px 0; padding-left: 18px; }
     </style>
 </head>
 
@@ -2369,8 +2511,13 @@
             <div class="nav-item" onclick="switchView('sitemap')">
                 <i class="fas fa-sitemap"></i> Sitemap
             </div>
-            <div class="nav-item" onclick="switchView('proxy')">
-                <i class="fas fa-server"></i> Proxy Settings
+            <div class="nav-item" id="nav-proxy" onclick="switchView('proxy')">
+                <i class="px-lanes"><svg viewBox="0 0 24 20" aria-hidden="true">
+                        <path class="lane" d="M2 5.5H20M16.2 1.5L20.4 5.5L16.2 9.5"/>
+                        <path class="lane" d="M22 14.5H4M7.8 10.5L3.6 14.5L7.8 18.5"/>
+                        <rect class="packet out" x="1" y="2.75" width="7" height="5.5" rx="1.6"/>
+                        <rect class="packet back" x="16" y="11.75" width="7" height="5.5" rx="1.6"/>
+                    </svg></i> Proxy
             </div>
             <div class="nav-item" id="nav-morph" onclick="switchView('morph')">
                 <i class="tm-masks"><svg viewBox="0 0 640 512" aria-hidden="true">
@@ -2388,7 +2535,7 @@
         </div>
 
         <div style="margin-top:auto; font-size:12px; color:rgba(255,255,255,0.3); text-align:center; font-weight: 600;">
-            v2.1.0
+            v2.2.0
         </div>
     </div>
 
@@ -2459,6 +2606,7 @@
                     </div>
                 </div>
 
+                <div id="scanProblem"></div>
                 <div id="liveTimeouts"></div>
 
                 <div class="chart-container"><canvas id="vulnChart"></canvas></div>
@@ -2614,25 +2762,108 @@
         </div>
 
         <div id="view-proxy" class="view-section">
-            <div class="container">
-                <div class="control-panel">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #fff;"><i
-                                class="fas fa-shield-alt" style="color: var(--accent); margin-right: 10px;"></i>Upstream
-                            Proxy</h2>
-                        <label class="toggle-label">
-                            <input type="checkbox" id="proxyToggle" class="custom-checkbox" checked>
-                            <span style="color:#E2E8F0; margin-left: 8px;">Enable Proxy Routing</span>
-                        </label>
+            <div class="control-panel px-head">
+                <div class="px-bar">
+                    <div>
+                        <h2><i class="fas fa-right-left" style="color: var(--accent); margin-right: 10px;"></i>Proxy</h2>
+                        <p>The HTTP requests DORM sends and the answers it gets, live, HTTPS included, and its raw TCP and TLS connections. A new scan starts an empty record.</p>
                     </div>
-                    <p style="color: var(--text-dim); font-size: 14px; margin-top: 0;">
-                        When enabled, all DORM traffic (including plugins) will be routed through this proxy. Ensure
-                        your proxy is running. TLS verification is automatically bypassed for intercepts.
-                    </p>
-                    <div class="input-group" style="align-items: center; margin-top: 15px;">
-                        <input type="text" id="proxyUrlInput" value="http://127.0.0.1:8081"
-                            style="flex-grow: 1; background-color: rgba(0, 0, 0, 0.2); color: var(--text-main); border: 1px solid var(--panel-border); border-radius: 6px; padding: 16px; font-family: 'Consolas', monospace; font-size: 15px; outline: none;"
-                            placeholder="http://127.0.0.1:8081">
+                    <div class="tm-actions">
+                        <label class="tm-switch px-switch" title="Requests are recorded on this computer only, in an encrypted temporary file">
+                            <input type="checkbox" id="pxRecord" checked onchange="pxSetRecording(this.checked)">
+                            <span class="tm-switch-track"><span class="tm-switch-knob"></span></span>
+                            <span class="tm-switch-label" id="pxRecordLabel">RECORDING</span>
+                        </label>
+                        <button class="tm-btn-ghost" id="pxPause" onclick="pxTogglePause()"><i class="fas fa-pause"></i> PAUSE</button>
+                        <button class="tm-btn-ghost" onclick="pxClear()"><i class="fas fa-trash"></i> CLEAR</button>
+                    </div>
+                </div>
+                <div class="px-bar px-upstream">
+                    <label class="toggle-label" title="Off: DORM connects to the target directly">
+                        <input type="checkbox" id="proxyToggle" class="custom-checkbox">
+                        <span>Send scans through an upstream proxy</span>
+                    </label>
+                    <input type="text" id="proxyUrlInput" aria-label="Upstream proxy address" spellcheck="false"
+                        placeholder="http://127.0.0.1:8082 or socks5h://127.0.0.1:9050">
+                </div>
+            </div>
+
+            <div class="px-filters">
+                <input type="text" id="pxSearch" placeholder="Search in URLs" aria-label="Search in URLs" spellcheck="false">
+                <select id="pxPlugin" aria-label="Plugin"><option value="">All plugins</option></select>
+                <select id="pxMethod" aria-label="Method">
+                    <option value="">All methods</option>
+                    <option>GET</option><option>POST</option><option>HEAD</option><option>PUT</option><option>PATCH</option>
+                    <option>DELETE</option><option>OPTIONS</option><option>TRACE</option><option>PROPFIND</option><option>CONNECT</option>
+                    <option value="TCP">TCP (raw)</option><option value="TLS">TLS (raw)</option>
+                </select>
+                <select id="pxStatus" aria-label="Status">
+                    <option value="">All statuses</option>
+                    <option value="2xx">2xx</option><option value="3xx">3xx</option><option value="4xx">4xx</option><option value="5xx">5xx</option>
+                    <option value="failed">Failed</option>
+                </select>
+                <button class="px-chip" id="pxRunChip" style="display:none" onclick="pxSetRun(0)" title="Show all runs again">
+                    <span id="pxRunName"></span> <i class="fas fa-xmark"></i></button>
+                <span id="pxCount" class="px-dim"></span>
+            </div>
+            <div id="pxOffline" class="tm-note tm-bad" style="display:none"></div>
+
+            <div class="sm-panel">
+                <div id="pxList" class="px-list" tabindex="0" aria-label="Requests">
+                    <table class="px-table">
+                        <colgroup>
+                            <col style="width:70px"><col style="width:112px"><col style="width:180px"><col style="width:82px"><col>
+                            <col style="width:68px"><col style="width:125px"><col style="width:76px"><col style="width:76px">
+                        </colgroup>
+                        <thead><tr><th>#</th><th>Time</th><th>Plugin</th><th>Method</th><th>URL</th><th>Status</th><th>Type</th>
+                            <th class="px-num">Size</th><th class="px-num">Took</th></tr></thead>
+                        <tbody id="pxRows"></tbody>
+                    </table>
+                    <button id="pxOlder" class="tm-btn-ghost" style="display:none" onclick="pxLoadOlder()">Load older requests</button>
+                </div>
+            </div>
+
+            <div id="pxDetail" style="display:none">
+                <div class="px-detail-head">
+                    <b id="pxDetailTitle"></b>
+                    <button class="px-chip" id="pxRunBtn" onclick="pxSetRun(px.detail.run)" title="Everything this plugin sent while checking this target">
+                        <i class="fas fa-filter"></i> Only this plugin run</button>
+                </div>
+                <div class="sm-panel px-talk" id="pxTalk" style="display:none">
+                    <div class="sm-panel-header"><span>Conversation</span>
+                        <div class="tm-seg">
+                            <button class="active" data-side="talk" data-view="raw" onclick="pxSetView(this)" title="Text as text, binary parts as hex">RAW</button>
+                            <button data-side="talk" data-view="hex" onclick="pxSetView(this)" title="Every byte as hex">HEX</button>
+                        </div>
+                        <button class="tm-copy" onclick="pxCopy('talk')">COPY</button>
+                    </div>
+                    <div id="pxTalkNote" class="px-note"></div>
+                    <pre id="pxTalkBody" class="px-pre" tabindex="0"></pre>
+                </div>
+                <div class="px-panes" id="pxPanes">
+                    <div class="sm-panel">
+                        <div class="sm-panel-header"><span>Request</span>
+                            <div class="tm-seg">
+                                <button class="active" data-side="request" data-view="raw" onclick="pxSetView(this)">RAW</button>
+                                <button data-side="request" data-view="pretty" onclick="pxSetView(this)" title="The body only, decoded and indented">PRETTY</button>
+                                <button data-side="request" data-view="hex" onclick="pxSetView(this)" title="The body's bytes">HEX</button>
+                            </div>
+                            <button class="tm-copy" onclick="pxCopy('request')">COPY</button>
+                        </div>
+                        <div id="pxReqNote" class="px-note"></div>
+                        <pre id="pxReqBody" class="px-pre" tabindex="0"></pre>
+                    </div>
+                    <div class="sm-panel">
+                        <div class="sm-panel-header"><span>Response</span>
+                            <div class="tm-seg">
+                                <button class="active" data-side="response" data-view="raw" onclick="pxSetView(this)">RAW</button>
+                                <button data-side="response" data-view="pretty" onclick="pxSetView(this)" title="The body only, decoded and indented">PRETTY</button>
+                                <button data-side="response" data-view="hex" onclick="pxSetView(this)" title="The body's bytes">HEX</button>
+                            </div>
+                            <button class="tm-copy" onclick="pxCopy('response')">COPY</button>
+                        </div>
+                        <div id="pxRespNote" class="px-note"></div>
+                        <pre id="pxRespBody" class="px-pre" tabindex="0"></pre>
                     </div>
                 </div>
             </div>
@@ -3344,6 +3575,7 @@
         <script src="js/template-builder.js"></script>
         <script src="js/supply-chain.js"></script>
         <script src="js/traffic-morph.js"></script>
+        <script src="js/proxy.js"></script>
         <script src="js/settings.js"></script>
         <script src="js/legacy.js"></script>
         <script src="js/init.js"></script>

@@ -22,6 +22,14 @@ function initTargetLineNumbers() {
 }
 
 // --- SCANNER LOGIC ---
+function redrawLiveTimeouts() {
+    queueRedraw('live-timeouts', () => {
+        const box = document.getElementById('liveTimeouts');
+        const open = !!box.querySelector('details[open]'); // a list the user is reading stays open
+        box.innerHTML = buildTimeoutNoticeHTML(liveTimeouts, open);
+    });
+}
+
 function startScan() {
     // 1. Get raw input from textarea
     const rawTargets = document.getElementById('targetInput').value;
@@ -51,6 +59,7 @@ function startScan() {
     // 3. MULTI-TARGET LOGIC: Split by newline, trim, and remove empty lines
     const targetsArray = rawTargets.split('\n').map(t => t.trim()).filter(t => t !== '');
     if (targetsArray.length === 0) return showToast("Please enter at least one target!", 'warn');
+    if (upstreamProxyMissing()) return;
 
     // Join multiple targets with a comma to send via GET request
     const targetString = targetsArray.join(',');
@@ -59,6 +68,7 @@ function startScan() {
     vulnCount = 0; scanResults = [];
     liveTimeouts = [];
     document.getElementById('liveTimeouts').innerHTML = '';
+    document.getElementById('scanProblem').innerHTML = '';
     vulnChart.data.datasets[0].data = [0, 0, 0, 0, 0];
     vulnChart.update();
     liveTargetFilter = 'ALL';
@@ -86,14 +96,10 @@ function startScan() {
         document.getElementById('timerDisplay').innerText = `${m}:${s}`;
     }, 1000);
 
-    // Get Proxy URL and state from the Proxy Settings view
-    const proxyEnabled = document.getElementById('proxyToggle').checked;
-    const proxyUrl = document.getElementById('proxyUrlInput').value || "http://127.0.0.1:8081";
-
     const cveRadar = false; // Toggle was removed from UI
 
     // Assign to global variable (Notice: query param is now "targets")
-    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&proxyEnabled=${proxyEnabled}&proxyUrl=${encodeURIComponent(proxyUrl)}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}${auth2.trim() ? '&auth2=' + encodeURIComponent(auth2.trim()) : ''}${oast.trim() ? '&oast=' + encodeURIComponent(oast.trim()) : ''}`);
+    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&${morphRouteQuery()}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}${auth2.trim() ? '&auth2=' + encodeURIComponent(auth2.trim()) : ''}${oast.trim() ? '&oast=' + encodeURIComponent(oast.trim()) : ''}`);
 
     scanEventSource.onmessage = (e) => {
         let data;
@@ -127,6 +133,7 @@ function startScan() {
 
         if (data.Status === "ERROR") {
             showToast("Scan Error: " + data.Message, 'error', 8000);
+            document.getElementById('scanProblem').innerHTML = buildScanProblemHTML('The scan did not run', data.Message);
             finishScanUI(); // Reset UI immediately on error
             if (sitemapPollInterval) {
                 clearInterval(sitemapPollInterval);
@@ -135,15 +142,26 @@ function startScan() {
             return;
         }
 
+        // Some of the targets had no open port.
+        if (data.Status === "UNREACHED") {
+            const more = data.count - data.hosts.length;
+            document.getElementById('scanProblem').innerHTML = buildScanProblemHTML(
+                `${data.count} target${data.count > 1 ? 's' : ''} had no open port and ${data.count > 1 ? 'were' : 'was'} not checked`,
+                data.hosts.join(', ') + (more ? ` and ${more} more` : ''));
+            return;
+        }
+
         // A plugin run stopped at its time limit: its findings are lost.
         if (data.Status === "TIMEOUT") {
             liveTimeouts.push({ plugin: data.plugin, target: data.target, limit: data.limit });
-            if (liveTimeouts.length === 1) {
-                showToast(`${data.plugin} hit its ${data.limit || 150}-second limit on ${data.target} and was stopped: its findings are lost.`, 'warn', 8000);
-            }
-            queueRedraw('live-timeouts', () => {
-                document.getElementById('liveTimeouts').innerHTML = buildTimeoutNoticeHTML(liveTimeouts);
-            });
+            redrawLiveTimeouts();
+            return;
+        }
+
+        // A plugin run whose requests mostly got no answer.
+        if (data.Status === "UNANSWERED") {
+            liveTimeouts.push({ plugin: data.plugin, target: data.target, sent: data.sent, lost: data.lost });
+            redrawLiveTimeouts();
             return;
         }
 

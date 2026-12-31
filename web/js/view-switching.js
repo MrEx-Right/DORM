@@ -5,6 +5,7 @@ function switchView(viewName) {
         sitemapPollInterval = null;
     }
     stopMorphPolling();
+    stopProxyPolling();
     document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
     // Highlight the sidebar item for `viewName` — not whatever element fired
     // the click. switchView() is also called from in-page buttons (history
@@ -22,5 +23,6 @@ function switchView(viewName) {
     if (viewName === 'sci') initSCIView();
     if (viewName === 'templates') initTemplatesView();
     if (viewName === 'morph') initMorphView();
+    if (viewName === 'proxy') initProxyView();
     if (viewName === 'settings') initSettingsView();
 }

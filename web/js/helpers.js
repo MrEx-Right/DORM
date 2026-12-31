@@ -45,21 +45,46 @@ async function apiJSON(url, opts) {
 // --- PLUGIN TIME LIMIT ---
 // A plugin run the engine abandons at its time limit loses everything it
 // would have found. Without saying so, such a scan just looks empty.
-// timeouts: [{plugin, target, limit}]
-function buildTimeoutNoticeHTML(timeouts) {
-    if (!timeouts || !timeouts.length) return '';
+// timeouts: [{plugin, target, limit}], and [{plugin, target, sent, lost}] for
+// runs that finished without an answer to half or more of their requests.
+// One quiet line above the findings; a click opens the list.
+function buildTimeoutNoticeHTML(all, open = false) {
+    const stopped = (all || []).filter(t => !t.lost);
+    const unanswered = (all || []).filter(t => t.lost);
+    if (!stopped.length && !unanswered.length) return '';
+    const runs = n => `${n} plugin run${n > 1 ? 's' : ''}`;
+    const parts = [];
+    if (stopped.length) parts.push(`${runs(stopped.length)} ran out of time`);
+    if (unanswered.length) parts.push(`${parts.length ? unanswered.length : runs(unanswered.length)} got no answers`);
+    return `<details class="run-notice"${open ? ' open' : ''}>
+        <summary><i class="fas fa-hourglass-end"></i> ${parts.join(' · ')}</summary>
+        <div class="run-notice-body">
+            ${runListHTML(stopped, `Stopped at ${timeoutLimitText(stopped)}, findings lost`, t => t.target,
+        'Usually the WAF Bypass delay, or a slow target. Shorten the delay, or raise the time limit on the Settings page.')}
+            ${runListHTML(unanswered, 'Half or more of the requests got no answer', t => `${t.target} (${t.lost} of ${t.sent})`,
+        'Not checked, so not proven safe. The target may be overloaded, down, or blocking the scan.')}
+        </div>
+    </details>`;
+}
+
+function runListHTML(runs, title, label, hint) {
+    if (!runs.length) return '';
     const byPlugin = new Map();
-    for (const t of timeouts) {
-        if (!byPlugin.has(t.plugin)) byPlugin.set(t.plugin, []);
-        byPlugin.get(t.plugin).push(t.target);
+    for (const r of runs) {
+        if (!byPlugin.has(r.plugin)) byPlugin.set(r.plugin, []);
+        byPlugin.get(r.plugin).push(label(r));
     }
     const rows = [...byPlugin].map(([name, targets]) =>
-        `<li><b>${escapeHtml(name)}</b> <span class="timeout-notice-dim">on ${escapeHtml(targets.join(', '))}</span></li>`).join('');
-    return `<div class="timeout-notice" role="status">
-        <div class="timeout-notice-head"><i class="fas fa-hourglass-end"></i>
-            ${timeouts.length} plugin run${timeouts.length > 1 ? 's' : ''} hit ${timeoutLimitText(timeouts)} and ${timeouts.length > 1 ? 'were' : 'was'} stopped: their findings are lost</div>
-        <ul>${rows}</ul>
-        <div class="timeout-notice-hint">Usually a WAF Bypass delay in front of a heavy engine, or a slow target. Shorten the delay, or raise the time limit on the Settings page.</div>
+        `<li>${escapeHtml(name)} <span class="timeout-notice-dim">${escapeHtml(targets.join(', '))}</span></li>`).join('');
+    return `<div class="run-notice-title">${escapeHtml(title)}</div><ul>${rows}</ul><div class="timeout-notice-hint">${escapeHtml(hint)}</div>`;
+}
+
+// Why a scan checked nothing, or not every target. It stays on the page: a
+// toast is gone before someone who waits for a scan looks again.
+function buildScanProblemHTML(title, hint) {
+    return `<div class="timeout-notice" role="alert">
+        <div class="timeout-notice-head"><i class="fas fa-triangle-exclamation"></i> ${escapeHtml(title)}</div>
+        <div class="timeout-notice-hint">${escapeHtml(hint)}</div>
     </div>`;
 }
 
@@ -138,6 +163,11 @@ function normalizeFinding(data) {
     };
 }
 
+// "host:port", or just the host for a finding on a host with no open port (0).
+function targetLabel(host, port) {
+    return port === 0 ? String(host) : `${host}:${port}`;
+}
+
 // Builds the summary <tr> + hidden detail <tr> pair for one finding.
 // `rowId`/`detailId` are the element ids; `onclickAttr` is the full inline
 // handler string for the summary row (callers differ in toggleDetail args).
@@ -150,7 +180,7 @@ function buildVulnRowHTML(f, rowId, detailId, onclickAttr) {
                 <td style="font-weight:bold; color:#fff;">${f.cvss.toFixed(1)}</td>
                 <td style="color:#fff;">${escapeHtml(f.name)}</td>
                 <td style="color:var(--text-dim); font-size:0.9em;">${f.engine}</td>
-                <td>${host}:${escapeHtml(f.port)}</td>
+                <td>${escapeHtml(targetLabel(f.host, f.port))}</td>
                 <td class="arrow"><i class="fas fa-chevron-down"></i></td>
             </tr>
             <tr class="detail-row" data-severity="${sev}" data-target="${host}" id="${detailId}">

@@ -1,8 +1,8 @@
 // --- TRAFFIC MORPH (live OpSec / identity panel) ---
 // Polls /api/identity while the view is open (and lightly in the background
 // while a scan runs, for the sidebar icon). The route sent along is the one
-// the Proxy Settings page would give the next scan, read the same way
-// scanner.js reads it.
+// the Proxy page would give the next scan: both scan pages build their request
+// with morphRouteQuery too.
 let morphPollInterval = null;
 let morphLastData = null;
 let morphBusy = false;
@@ -11,8 +11,16 @@ let morphNavUA; // last persona UA the sidebar icon saw (undefined until the fir
 
 function morphRouteQuery() {
     const enabled = document.getElementById('proxyToggle').checked;
-    const url = document.getElementById('proxyUrlInput').value || "http://127.0.0.1:8081";
+    const url = document.getElementById('proxyUrlInput').value.trim();
     return `proxyEnabled=${enabled}&proxyUrl=${encodeURIComponent(url)}`;
+}
+
+// A scan must not leave directly when the user asked for a proxy but gave no
+// address. Says so and returns true.
+function upstreamProxyMissing() {
+    if (!document.getElementById('proxyToggle').checked || document.getElementById('proxyUrlInput').value.trim()) return false;
+    showToast('The upstream proxy is on but has no address. Enter one on the Proxy page, or switch it off.', 'warn', 8000);
+    return true;
 }
 
 // Was the last egress check run on this same route?
@@ -25,7 +33,7 @@ function morphEgressMatches(d) {
 // configured-but-unverified Tor/proxy route is amber, a failed check is red.
 function morphRouteTone(d) {
     const mode = d.configured.mode;
-    if (mode === 'direct' || mode === 'analyzer' || mode === 'invalid') return 'tm-bad';
+    if (mode === 'direct' || mode === 'invalid') return 'tm-bad';
     if (morphEgressMatches(d)) {
         if (d.egress.error) return 'tm-bad';
         if (d.egress.isTor === true) return 'tm-good';
@@ -33,10 +41,10 @@ function morphRouteTone(d) {
     return 'tm-warn';
 }
 
-// The default route (the built-in analyzer) gets no badge: it is what every
-// scan uses unless the Proxy Settings change it, so the label was just noise.
+// The default route (direct) gets no badge: it is what every scan uses unless
+// the Proxy page changes it, so the label was just noise.
 const MORPH_NAV_LABEL = {
-    direct: 'DIRECT', analyzer: '', local_proxy: 'PROXY', tor: 'TOR',
+    direct: '', local_proxy: 'PROXY', tor: 'TOR',
     socks: 'SOCKS', http_proxy: 'PROXY', invalid: 'ERROR'
 };
 
@@ -76,6 +84,7 @@ function updateMorphNav(d) {
     badge.className = 'tm-nav-badge ' + morphRouteTone(d);
     badge.title = d.configured.label + ' — ' + d.configured.egress;
     nav.classList.toggle('tm-live', !!d.live);
+    document.getElementById('nav-proxy').classList.toggle('px-live', !!d.live); // its packets move with the traffic
     nav.classList.toggle('tm-off', !d.enabled);
 
     // Swap the masks once per User-Agent rotation. A scan start resets the
