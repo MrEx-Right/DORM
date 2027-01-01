@@ -192,8 +192,10 @@ func registerRoutes() {
 	// need no main.go change — this route picks them up automatically.
 	http.Handle("/js/", noCacheHeaders(http.StripPrefix("/js/", http.FileServer(http.Dir("web/js")))))
 
-	http.HandleFunc("/scan", handleScan)
+	http.HandleFunc("/scan", handleStartScan)
 	http.HandleFunc("/stop", handleStop)
+	http.HandleFunc("/api/scan/live", handleLiveScan) // the running scan, for a page that did not start it
+	http.HandleFunc("/api/scan/live/stream", handleLiveScanStream)
 	http.HandleFunc("/plugins", handlePluginList)
 
 	// History API Routes

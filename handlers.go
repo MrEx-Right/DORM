@@ -96,21 +96,18 @@ func handleDOMEvents(w http.ResponseWriter, r *http.Request) {
 
 // STOP ENDPOINT
 func handleStop(w http.ResponseWriter, r *http.Request) {
-
-	activeScanMu.Lock()
-	cancel := activeScanCancel
-	activeScanCancel = nil
-	activeScanMu.Unlock()
-
-	if cancel != nil {
-		fmt.Println("[!] USER ABORTED THE SCAN!")
-		cancel() // Hit the brakes! handleScan's own deferred finalize (see
-		// its ctx.Err() check) persists Status="Stopped" once engine.Start()
-		// unwinds, including whatever vulnerabilities were already found.
-		_, _ = w.Write([]byte("Scan stopped"))
-	} else {
+	l := currentLiveScan()
+	if l == nil || !l.stop() {
 		_, _ = w.Write([]byte("No active scan"))
+		return
 	}
+	fmt.Println("[!] USER ABORTED THE SCAN!")
+	// handleScan's own deferred finalize (see its ctx.Err() check) persists
+	// Status="Stopped" once engine.Start() unwinds, including whatever
+	// vulnerabilities were already found. The history is read right after this
+	// answer, so give it a moment.
+	l.wait(5 * time.Second)
+	_, _ = w.Write([]byte("Scan stopped"))
 }
 
 // List CVE Database (first 500 records + stats)

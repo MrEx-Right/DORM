@@ -86,7 +86,8 @@ function onTemplateSelectionChange() {
     document.querySelectorAll('.tpl-select-check').forEach(cb => {
         cb.closest('.tpl-list-item').classList.toggle('selected', cb.checked);
     });
-    selectedTemplateIds = new Set(getSelectedTemplateIds());
+    // After a refresh a scan is shown before the list is there to read from.
+    if (document.querySelector('.tpl-select-check')) selectedTemplateIds = new Set(getSelectedTemplateIds());
 
     const n = selectedTemplateIds.size;
     const hint = document.getElementById('tplScanHint');
@@ -295,7 +296,7 @@ let tplTimerInterval = null;
 let tplTimerSeconds = 0;
 let tplRunCount = 0;
 
-function startTemplateScan() {
+async function startTemplateScan() {
     const btn = document.getElementById('tplScanBtn');
 
     if (btn.classList.contains('tpl-running')) {
@@ -318,28 +319,63 @@ function startTemplateScan() {
     if (upstreamProxyMissing()) return;
     const targetString = targetsArray.join(',');
 
-    tplRunCount = 0;
-    document.getElementById('tplConsoleFeed').innerHTML = `<div style="color:#4B5563;">// scanning ${escapeHtml(targetString)} with ${ids.length} template${ids.length > 1 ? 's' : ''}...</div>`;
+    btn.disabled = true; // a double click is one start
+    const joined = await joinRunningScan();
+    btn.disabled = false;
+    if (joined) return;
+    sessionStorage.setItem('dorm_scan', JSON.stringify({ kind: 'template' }));
+    enterTemplateScanMode(targetString, ids.length, 0);
 
+    const url = `/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent('__dorm_templates_only__')}&customTemplates=${encodeURIComponent(ids.join(','))}&${morphRouteQuery()}`;
+    followTemplateScan(url);
+}
+
+// Turns RUN into STOP and runs the clock, for a scan that began `elapsed`
+// seconds ago.
+function enterTemplateScanMode(targets, count, elapsed) {
+    tplRunCount = 0;
+    document.getElementById('tplConsoleFeed').innerHTML = `<div style="color:#4B5563;">// scanning ${escapeHtml(targets)}${count ? ` with ${count} template${count > 1 ? 's' : ''}` : ''}...</div>`;
+
+    const btn = document.getElementById('tplScanBtn');
     btn.classList.add('tpl-running');
     btn.innerHTML = '<i class="fas fa-stop"></i> STOP';
     btn.style.background = '#da3633';
     btn.style.borderColor = '#da3633';
     btn.style.opacity = '1';
+    btn.disabled = false;
 
-    tplTimerSeconds = 0;
-    clearInterval(tplTimerInterval);
-    tplTimerInterval = setInterval(() => {
-        tplTimerSeconds++;
+    const began = Date.now() - elapsed * 1000;
+    const show = () => {
+        tplTimerSeconds = Math.round((Date.now() - began) / 1000);
         const m = Math.floor(tplTimerSeconds / 60).toString().padStart(2, '0');
         const s = (tplTimerSeconds % 60).toString().padStart(2, '0');
         document.getElementById('tplScanTimer').innerText = `${m}:${s}`;
-    }, 1000);
+    };
+    show();
+    clearInterval(tplTimerInterval);
+    tplTimerInterval = setInterval(show, 1000);
+}
 
-    const url = `/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent('__dorm_templates_only__')}&customTemplates=${encodeURIComponent(ids.join(','))}&${morphRouteQuery()}`;
-    tplScanEventSource = new EventSource(url);
+// resumeScan (scanner.js) for a scan of this page.
+function resumeTemplateScan(live) {
+    const input = document.getElementById('tplTargetInput');
+    if (!input.value.trim()) input.value = live.targets.join(', ');
+    enterTemplateScanMode(live.targets.join(', '), 0, live.elapsed);
+    if (!live.running) clearInterval(tplTimerInterval);
+    followTemplateScan(live.url);
+}
 
-    tplScanEventSource.onmessage = (e) => {
+// showSavedScan (scanner.js) for a scan of this page.
+function showSavedTemplateScan(record) {
+    enterTemplateScanMode(record.target, 0, 0);
+    (record.vulnerabilities || []).forEach(renderTemplateConsoleEntry);
+    finishTemplateScanUI();
+}
+
+function followTemplateScan(url) {
+    const source = tplScanEventSource = new EventSource(url);
+
+    source.onmessage = (e) => {
         let data;
         try {
             data = JSON.parse(e.data);
@@ -348,16 +384,32 @@ function startTemplateScan() {
             return;
         }
 
-        if (data.Status === 'STARTED' || data.Status === 'CRAWLING_DOM') return;
+        if (data.Status === 'STARTED') {
+            rememberScan({ scanID: data.ScanID });
+            return;
+        }
 
         if (data.Status === 'DONE') {
             finishTemplateScanUI();
             return;
         }
 
+        if (data.Status === 'STOPPED') {
+            consoleLog('<span style="color:#da3633; font-weight:700;">⛔ SCAN ABORTED BY USER</span>');
+            return;
+        }
+
         if (data.Status === 'ERROR') {
             consoleLog(`<span style="color:#EF4444;">ERROR</span> ${escapeHtml(data.Message)}`);
+            tplRunCount = tplRunCount || -1; // not "no findings": the message stays
             finishTemplateScanUI();
+            return;
+        }
+
+        if (data.Status === 'TIMEOUT' || data.Status === 'UNANSWERED' || data.Status === 'CRASHED') {
+            const why = { TIMEOUT: 'ran out of time', UNANSWERED: 'got no answers', CRASHED: 'ended in an error inside DORM' }[data.Status];
+            consoleLog(`<span style="color:#F59E0B;">NOT CHECKED</span> ${escapeHtml(data.plugin)} on ${escapeHtml(data.target)} ${why}`);
+            tplRunCount = tplRunCount || -1;
             return;
         }
 
@@ -366,14 +418,14 @@ function startTemplateScan() {
         renderTemplateConsoleEntry(data);
     };
 
-    tplScanEventSource.onerror = () => {
-        // Same reasoning as scanner.js: /scan starts a scan, so EventSource's
-        // auto-reconnect would cancel the running one and restart it. Treat any
-        // error as final: close the stream and reset the RUN button.
-        if (tplScanEventSource) {
-            consoleLog('<span style="color:#EF4444;">ERROR</span> Lost connection to the scanner. The scan may still be finishing on the server — check Scan History.');
-            finishTemplateScanUI();
-        }
+    source.onerror = () => {
+        // Same reasoning as scanner.js: /scan starts a scan, so the browser's
+        // own reconnect would be a new one.
+        if (tplScanEventSource !== source) return;
+        source.close();
+        tplScanEventSource = null;
+        const btn = document.getElementById('tplScanBtn');
+        reconnectScan(() => !tplScanEventSource && btn.classList.contains('tpl-running'), finishTemplateScanUI);
     };
 }
 
@@ -384,7 +436,8 @@ function consoleLog(html) {
 // Renders one custom-template finding as a terminal-style log line, not a
 // table row — click to expand analysis/solution inline.
 function renderTemplateConsoleEntry(data) {
-    tplRunCount++;
+    const first = tplRunCount === 0;
+    tplRunCount = Math.max(tplRunCount, 0) + 1;
     const color = severityColor(data.Severity);
     const target = data.Target || {};
     const host = target.IP || 'unknown';
@@ -404,7 +457,7 @@ function renderTemplateConsoleEntry(data) {
             </div>
         </div>`;
 
-    if (tplRunCount === 1) {
+    if (first) {
         document.getElementById('tplConsoleFeed').innerHTML = '';
     }
     document.getElementById('tplConsoleFeed').insertAdjacentHTML('beforeend', html);

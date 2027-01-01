@@ -8,27 +8,42 @@
 
     // --- Job IDs of this page's streams ---
     // /scan's first frame names the job. The Scanner and Scan Templates pages
-    // create their EventSource themselves, so it is noted on the source.
+    // create their EventSource themselves, so it is noted on the source, and
+    // for this tab, which comes back to its own scan after a refresh.
     const NativeEventSource = window.EventSource;
-    let attachTo = null; // job the next /scan stream is a view of
     window.EventSource = class extends NativeEventSource {
         constructor(url, opts) {
-            const isScan = String(url).startsWith('/scan?');
-            const watched = isScan ? attachTo : null;
-            super(watched ? `${JOBS}/${encodeURIComponent(watched)}/stream` : url, opts);
-            this.jobID = watched;
-            if (!isScan) return;
+            super(url, opts);
+            const isStart = String(url).startsWith('/scan?');
+            if (!isStart && !String(url).startsWith(JOBS + '/')) return;
             this.addEventListener('message', (e) => {
                 let data;
                 try { data = JSON.parse(e.data); } catch (_) { return; }
                 if (data.Status === 'QUEUED') {
                     this.jobID = data.JobID;
-                    if (!watched && data.Position > 0) showToast('Scan added to the server queue. It goes on if you close this page.', 'info');
+                    rememberScan({ job: data.JobID });
+                    if (isStart && data.Position > 0) showToast('Scan added to the server queue. It goes on if you close this page.', 'info');
                 }
                 if (data.Status) refresh();
             });
         }
     };
+
+    const asLive = (job, template) => ({
+        url: `${JOBS}/${encodeURIComponent(job.id)}/stream`, running: true, template,
+        targets: job.targets.split(', '), scanID: job.scanId,
+        elapsed: job.startedAt ? Math.max(0, Math.round((serverNow() - new Date(job.startedAt)) / 1000)) : 0,
+    });
+
+    // Only this tab's own scan: the server may be running someone else's.
+    window.findLiveScan = async function () {
+        const { job, kind } = recallScan();
+        if (!job) return null;
+        await load();
+        const live = [state.running, ...state.queued].find(j => j && j.id === job);
+        return live ? asLive(live, kind === 'template') : null;
+    };
+    window.joinRunningScan = async () => false; // a new scan waits its turn in the queue
 
     // --- STOP ---
     let stopping = null;
@@ -41,7 +56,8 @@
     for (const [name, source] of [['stopScan', () => scanEventSource], ['stopTemplateScan', () => tplScanEventSource]]) {
         const original = window[name];
         window[name] = function () {
-            stopping = (source() || {}).jobID || null;
+            // While the page reconnects there is no source.
+            stopping = (source() || {}).jobID || recallScan().job || null;
             const result = original.apply(this, arguments);
             setTimeout(refresh, 500);
             return result;
@@ -49,26 +65,14 @@
     }
 
     // --- WATCH ---
-    // startScan() builds the live view; its stream is pointed at the job.
     function watch(job) {
         if (scanEventSource) {
             showToast('This page is already showing a scan.', 'warn');
             return;
         }
-        const input = document.getElementById('targetInput');
-        const typed = input.value;
-        input.value = job.targets.split(', ').join('\n');
-        attachTo = job.id;
-        try {
-            startScan();
-        } finally {
-            attachTo = null;
-            input.value = typed || input.value;
-            syncTargetLineNumbers();
-        }
-        if (job.startedAt) {
-            timerSeconds = Math.max(0, Math.round((serverNow() - new Date(job.startedAt)) / 1000));
-        }
+        sessionStorage.setItem('dorm_scan', JSON.stringify({ kind: 'scan', job: job.id }));
+        clearDOMFeed();
+        resumeScan(asLive(job, false));
         switchView('scanner');
     }
 
@@ -159,10 +163,14 @@
         body.innerHTML = html;
     }
 
+    async function load() {
+        state = await (await plainFetch(JOBS)).json();
+        clockSkew = new Date(state.now) - Date.now();
+    }
+
     async function refresh() {
         try {
-            state = await (await plainFetch(JOBS)).json();
-            clockSkew = new Date(state.now) - Date.now();
+            await load();
             render();
         } catch (_) {
             render(true);

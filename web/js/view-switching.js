@@ -16,6 +16,7 @@ function switchView(viewName) {
     if (navItem) navItem.classList.add('active');
     document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
     document.getElementById('view-' + viewName).classList.add('active');
+    sessionStorage.setItem('dorm_view', viewName); // a refresh opens the same page
     document.querySelector('.main-content').scrollTop = 0; // Reset scroll position
     if (viewName === 'history') loadHistory();
     if (viewName === 'cvecenter') loadCVECenter();
