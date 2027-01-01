@@ -420,8 +420,10 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 
 		// A prior explicit finalize (e.g. handleStop marking it Stopped)
 		// may have already run — don't clobber it with "Completed".
+		// "Interrupted" is not final: it means that another DORM took this
+		// scan for a dead one. It is not, and it has the findings.
 		latest, err := DB.GetByID(record.ID)
-		if err == nil && latest.Status != "Running" {
+		if err == nil && latest.Status != "Running" && latest.Status != "Interrupted" {
 			activeScanMu.Lock()
 			if activeScanRecordID == record.ID {
 				activeScanRecordID = ""

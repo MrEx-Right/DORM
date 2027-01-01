@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,6 +68,20 @@ func openStorage(dsn string) {
 
 func runDesktop() {
 	fmt.Println("[*] DORM " + dormVersion + " is starting. The dashboard opens in your browser when it is ready.")
+
+	// The port comes first. A second DORM in the same folder used to mark the
+	// first one's running scan as interrupted, whose findings were then not
+	// saved, and only after that noticed that the port was taken.
+	listeners, err := analyzer.ListenLoopback(dashboardPort)
+	if err != nil {
+		reportPortTaken(err)
+		return
+	}
+	var ready atomic.Bool
+	served := make(chan error, 1)
+	go func() {
+		served <- analyzer.ServeAll(&http.Server{Handler: localOnly(whenReady(&ready, http.DefaultServeMux))}, listeners)
+	}()
 	wireEngine()
 
 	// 1. Initialize the Database
@@ -125,14 +140,44 @@ func runDesktop() {
 		promptinjectionengine.StartBackgroundSync()
 	}()
 
-	// This machine only: localOnly refuses every other Host anyway.
-	listeners, err := analyzer.ListenLoopback(dashboardPort)
-	if err == nil {
-		err = analyzer.ServeAll(&http.Server{Handler: localOnly(http.DefaultServeMux)}, listeners)
-	}
-	if err != nil {
+	ready.Store(true)
+	if err := <-served; err != nil {
 		fmt.Println("ERROR:", err)
 	}
+}
+
+// whenReady answers with a waiting page until DORM has loaded its data.
+func whenReady(ready *atomic.Bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-DORM", dormVersion)
+		if ready.Load() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`<!doctype html><meta http-equiv="refresh" content="2"><title>DORM</title><body style="font-family:sans-serif;background:#0b0e14;color:#e6edf3;padding:40px">DORM is starting. This page opens by itself when it is ready.`))
+	})
+}
+
+// reportPortTaken says who uses the dashboard's port, and opens the dashboard
+// if it is another DORM.
+func reportPortTaken(err error) {
+	address := "http://localhost:" + dashboardPort
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, getErr := client.Get("http://127.0.0.1:" + dashboardPort + "/")
+	if getErr == nil {
+		_ = resp.Body.Close()
+		if resp.Header.Get("X-DORM") != "" {
+			fmt.Println("[*] DORM is already running. Opening its dashboard: " + address)
+			openBrowser(address)
+			time.Sleep(3 * time.Second) // the window closes with the program
+			return
+		}
+	}
+	fmt.Printf("ERROR: port %s is in use by another program, so DORM cannot start (%v).\n", dashboardPort, err)
+	time.Sleep(15 * time.Second)
 }
 
 // registerRoutes puts the dashboard and its API on http.DefaultServeMux.
