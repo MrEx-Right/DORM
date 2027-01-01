@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -78,12 +79,19 @@ const scanConnsPerHost = 100
 // (Tor's IsolateSOCKSAuth builds a new circuit for new SOCKS credentials):
 // the current Traffic Morph token, read per request, so a NEW IDENTITY
 // mid-scan takes effect on the next connection.
+//
+// An address that cannot be used fails every request. It used to mean a direct
+// connection: "127.0.0.1:8080" without the http:// showed the user's own IP to
+// the target.
 func scanProxyFunc(proxyEnabled bool, proxyURLStr string) func(*http.Request) (*url.URL, error) {
-	if !proxyEnabled || proxyURLStr == "" {
+	if !proxyEnabled {
 		return nil
 	}
-	proxyURL, err := url.Parse(proxyURLStr)
-	if err != nil || isOwnAnalyzer(proxyURL) {
+	proxyURL, err := parseProxy(proxyURLStr)
+	if err != nil {
+		return func(*http.Request) (*url.URL, error) { return nil, err }
+	}
+	if isOwnAnalyzer(proxyURL) {
 		return nil
 	}
 	if !isSOCKSProxy(proxyURL) || proxyURL.User != nil {
@@ -94,6 +102,33 @@ func scanProxyFunc(proxyEnabled bool, proxyURLStr string) func(*http.Request) (*
 		u.User = url.UserPassword("dorm", morphIsolationToken())
 		return &u, nil
 	}
+}
+
+// parseProxy reads the address of an upstream proxy as typed. "host:port" alone
+// is an HTTP proxy, except on Tor's own ports.
+func parseProxy(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, errors.New("the upstream proxy is on but has no address")
+	}
+	bare := !strings.Contains(raw, "://")
+	if bare {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return nil, errors.New("the proxy address cannot be read. It looks like http://127.0.0.1:8082 or socks5h://127.0.0.1:9050")
+	}
+	if p := u.Port(); p != "" && validPort(p) == 0 {
+		return nil, fmt.Errorf("the proxy address has an invalid port (%s)", p)
+	}
+	if bare && isLoopbackHost(strings.ToLower(u.Hostname())) && (u.Port() == "9050" || u.Port() == "9150") {
+		u.Scheme = "socks5h"
+	}
+	if u.Scheme != "http" && u.Scheme != "https" && !isSOCKSProxy(u) {
+		return nil, fmt.Errorf("%s:// proxies are not supported, only http, https, socks5 and socks5h", u.Scheme)
+	}
+	return u, nil
 }
 
 // isOwnAnalyzer reports whether u is DORM's analyzer proxy on this machine. A
@@ -217,7 +252,10 @@ func SetActiveClient(auth, auth2 string, hosts []string, proxyEnabled bool, prox
 
 	proxyURL := ""
 	if proxyFunc != nil {
-		proxyURL = proxyURLStr
+		proxyURL = proxyURLStr // the browsers connect through it too
+		if u, err := parseProxy(proxyURLStr); err == nil {
+			proxyURL = u.String()
+		}
 	}
 
 	activeClientMu.Lock()

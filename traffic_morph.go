@@ -207,18 +207,15 @@ func classifyRoute(enabled bool, raw string) morphRoute {
 	if !enabled {
 		return direct
 	}
-	if raw == "" {
-		direct.Warnings = append(direct.Warnings, "The upstream proxy is switched on but has no address: DORM connects DIRECTLY.")
-		return direct
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		direct.Mode = "invalid"
-		direct.Label = "Invalid proxy → Direct"
-		direct.ProxyURL = raw
-		direct.Warnings = append(direct.Warnings,
-			"The proxy URL could not be parsed (it needs a scheme, e.g. http://127.0.0.1:8080 or socks5://127.0.0.1:9050). DORM silently falls back to a DIRECT connection.")
-		return direct
+	u, err := parseProxy(raw)
+	if err != nil {
+		return morphRoute{
+			Mode: "invalid", Label: "Invalid proxy", ProxyURL: raw,
+			Hops:            []string{"DORM", "✕"},
+			Egress:          "None: a scan does not start with this address",
+			Warnings:        []string{"The proxy cannot be used: " + err.Error() + "."},
+			RotatesIdentity: "No.",
+		}
 	}
 	if isOwnAnalyzer(u) { // same as scanProxyFunc
 		return direct
@@ -228,12 +225,6 @@ func classifyRoute(enabled bool, raw string) morphRoute {
 	local := isLoopbackHost(host)
 
 	switch {
-	case u.Scheme != "http" && u.Scheme != "https" && !isSOCKSProxy(u):
-		r.Mode, r.Label = "invalid", "Unsupported proxy scheme"
-		r.Hops = []string{"DORM", "✕"}
-		r.Egress = "None — every request fails"
-		r.Warnings = append(r.Warnings, fmt.Sprintf("Go's transport only supports http, https and socks5 proxies; %q makes every scan request fail.", u.Scheme))
-		r.RotatesIdentity = "No."
 	case isSOCKSProxy(u) && local && (port == "9050" || port == "9150"):
 		r.Mode, r.Label = "tor", "Tor (SOCKS5)"
 		r.Hops = []string{"DORM", "Tor :" + port, "Tor circuit", "Exit node", "Target"}

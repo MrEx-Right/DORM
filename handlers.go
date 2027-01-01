@@ -443,6 +443,16 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		activeScanMu.Unlock()
 	}()
 
+	if proxyEnabled {
+		if _, err := parseProxy(proxyUrl); err != nil {
+			msg, _ := json.Marshal("The scan did not start, because it would not go through your proxy: " + err.Error() + ". Correct it on the Proxy page, or switch the proxy off.")
+			sendSSE(fmt.Sprintf(`{"Status": "ERROR", "Message": %s}`, msg))
+			sendSSE(`{"Status": "DONE"}`)
+			record.Status = "Failed"
+			return
+		}
+	}
+
 	// STEP 1: PRE-SCAN — Run Sitemapper + DOM-Crawler in parallel.
 	//
 	// Race-Free Design:
