@@ -708,6 +708,7 @@ WaitLoop:
 	}
 	engine.OnTimeout = notChecked("TIMEOUT")
 	engine.OnUnanswered = notChecked("UNANSWERED")
+	engine.OnCrashed = notChecked("CRASHED")
 
 	engine.OnFind = func(v *models.Vulnerability) {
 		// 1. Send to Frontend via SSE

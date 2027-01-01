@@ -1,6 +1,8 @@
 package models
 
 import (
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 )
@@ -47,12 +49,23 @@ func (rc *RunContext) First(n int, fn func(i int) *Vulnerability) *Vulnerability
 		mu    sync.Mutex
 		found = map[int64]*Vulnerability{}
 		wg    sync.WaitGroup
+		crash any
 	)
 	best.Store(int64(n))
 	for k := 0; k < w && k < n; k++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// A panic nobody recovers ends the whole program. It is handed to
+			// the run's own goroutine, where the engine deals with it.
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					crash = fmt.Sprintf("%v\n%s", r, debug.Stack())
+					mu.Unlock()
+					next.Store(int64(n)) // the others stop
+				}
+			}()
 			for {
 				i := next.Add(1) - 1
 				if i >= int64(n) || i >= best.Load() || rc.Done() {
@@ -75,6 +88,9 @@ func (rc *RunContext) First(n int, fn func(i int) *Vulnerability) *Vulnerability
 	wg.Wait()
 	b := best.Load()
 	if b >= int64(n) {
+		if crash != nil {
+			panic(crash)
+		}
 		return nil
 	}
 	return found[b]

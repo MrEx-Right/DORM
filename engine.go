@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ type Engine struct {
 	OnFind         func(v *models.Vulnerability)
 	OnTimeout      func(t PluginTimeout) // a run stopped at its time limit (nil = none)
 	OnUnanswered   func(t PluginTimeout) // a run whose requests mostly got no answer (nil = none)
+	OnCrashed      func(t PluginTimeout) // a run that ended in a panic (nil = none)
 	AllowedPlugins map[string]bool
 	Ctx            context.Context
 	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
@@ -54,6 +56,8 @@ type PluginTimeout struct {
 	Limit  int    `json:"limit,omitempty"` // seconds
 	Sent   int    `json:"sent,omitempty"`  // requests to the target
 	Lost   int    `json:"lost,omitempty"`  // those without an answer
+
+	Crashed bool     `json:"crashed,omitempty"`
 }
 
 // firstSighting reports whether v is new for this scan. A CDN answers on
@@ -257,20 +261,29 @@ func (e *Engine) runJob(j job) bool {
 	// recover() here is load-bearing: an unrecovered panic in any
 	// goroutine crashes the entire process (all concurrent scans,
 	// the whole HTTP server), not just this one plugin/target.
-	resultCh := make(chan *models.Vulnerability, 1)
+	type result struct {
+		vuln    *models.Vulnerability
+		crashed bool
+	}
+	resultCh := make(chan result, 1)
 	go func(p models.ScannerPlugin, t models.ScanTarget) {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[!] plugin %q panicked on %s:%d — recovered: %v", p.Name(), t.IP, t.Port, r)
-				resultCh <- nil
+				log.Printf("[!] plugin %q panicked on %s:%d — recovered: %v\n%s", p.Name(), t.IP, t.Port, r, debug.Stack())
+				resultCh <- result{crashed: true}
 			}
 		}()
-		resultCh <- p.Run(rc, t)
+		resultCh <- result{vuln: p.Run(rc, t)}
 	}(p.plugin, target)
 
 	select {
-	case vuln := <-resultCh:
+	case res := <-resultCh:
+		vuln := res.vuln
 		endJob()
+		// A run that crashed while it was being stopped is no news.
+		if res.crashed && e.OnCrashed != nil && e.Ctx.Err() == nil {
+			e.OnCrashed(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Crashed: true})
+		}
 		if vuln != nil && e.firstSighting(vuln) {
 			e.mu.Lock()
 			e.Results = append(e.Results, *vuln)
@@ -279,7 +292,7 @@ func (e *Engine) runJob(j job) bool {
 				e.OnFind(vuln)
 			}
 		}
-		if vuln == nil && jr != nil && e.OnUnanswered != nil && e.Ctx.Err() == nil {
+		if vuln == nil && !res.crashed && jr != nil && e.OnUnanswered != nil && e.Ctx.Err() == nil {
 			if sent, lost := jr.stats.counts(); lost > 0 && lost*2 >= sent {
 				e.OnUnanswered(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Sent: sent, Lost: lost})
 			}
