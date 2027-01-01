@@ -461,10 +461,10 @@ func (t *formTracer) report(target models.ScanTarget, seenBy map[int]string) *mo
 			continue
 		}
 		f := found{"HIGH", 8.2, "the marker arrived as an element with its event handler"}
-		switch {
-		case hit.state == markerElement:
+		switch hit.state {
+		case markerElement:
 			f = found{"MEDIUM", 5.4, "the marker arrived as an element; its event handler was filtered out (HTML injection)"}
-		case hit.state == markerRaw:
+		case markerRaw:
 			f.line = "the marker is unescaped inside a <textarea> or <title>, which a payload can close"
 		}
 		if strings.HasPrefix(who, "the account that sent it") && f.cvss > 6.1 {

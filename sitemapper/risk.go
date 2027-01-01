@@ -231,7 +231,7 @@ func RiskyURL(u string) bool {
 	}
 	sends := func(w []string) bool {
 		for i, x := range w {
-			if (sendingWords[x] && !(i+1 < len(w) && nounAfter[w[i+1]])) || paired(w, i) {
+			if (sendingWords[x] && !isTopic(w, i)) || paired(w, i) {
 				return true
 			}
 		}
@@ -240,6 +240,10 @@ func RiskyURL(u string) bool {
 	values, _ := routeParts(p.RawQuery)
 	return slices.ContainsFunc(pathWords(p.Path), sends) || slices.ContainsFunc(values, sends)
 }
+
+// isTopic reports whether the word after w[i] makes it a topic and not an
+// action: "payment methods".
+func isTopic(w []string, i int) bool { return i+1 < len(w) && nounAfter[w[i+1]] }
 
 // EndsSession reports whether opening u logs the visitor out.
 func EndsSession(u string) bool {
@@ -270,7 +274,7 @@ func riskyText(w []string) bool {
 		if acting(x) || labelWords[x] || paired(w, i) || shortDelete(w, i) {
 			return true
 		}
-		if sendingWords[x] && x != "setup" && x != "install" && !(i+1 < len(w) && nounAfter[w[i+1]]) {
+		if sendingWords[x] && x != "setup" && x != "install" && !isTopic(w, i) {
 			return true
 		}
 	}
