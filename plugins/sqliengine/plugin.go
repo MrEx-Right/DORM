@@ -3,6 +3,7 @@ package sqliengine
 import (
 	"DORM/bypassers"
 	"DORM/models"
+	"DORM/sitemapper"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,7 +64,8 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 	}
 
 	// ══════════════════════════════════════════════════════════════════════
-	// PHASE 0 — Spider Endpoint Integration (GET + POST)
+	// PHASE 0 — Spider Endpoint Integration (GET; the forms and JSON
+	// requests follow in post_forms.go)
 	// The pages the spider found are real and take these parameters:
 	// they go before the guessed grid, which a slow target may not finish.
 	// ══════════════════════════════════════════════════════════════════════
@@ -75,8 +77,12 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 			if ep.Method != "GET" || len(ep.Params) == 0 {
 				continue
 			}
+			payloads := errorPayloads
+			if sitemapper.LeftAlone(target.IP, http.MethodGet, ep.URL) {
+				payloads = postPayloads // "OR 1=1" in a link that deletes one row deletes them all
+			}
 			for _, param := range ep.Params {
-				for _, payload := range errorPayloads {
+				for _, payload := range payloads {
 					u, err := url.Parse(ep.URL)
 					if err != nil {
 						continue
@@ -112,6 +118,9 @@ func (p *SQLInjectionPlugin) Run(rc *models.RunContext, target models.ScanTarget
 		}); v != nil {
 			return v
 		}
+	}
+	if v := RunFormInjection(rc, target); v != nil {
+		return v
 	}
 
 	// ══════════════════════════════════════════════════════════════════════

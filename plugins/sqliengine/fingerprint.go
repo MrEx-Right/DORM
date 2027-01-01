@@ -52,13 +52,13 @@ var dbFingerprints = []DBFingerprint{
 		Name: "SQLite",
 		Signatures: []string{
 			"SQLite", "sqlite3", "SQLITE_ERROR",
-			"unrecognized token",
+			"unrecognized token", `": syntax error`,
 		},
 	},
 	{
 		Name: "DB2",
 		Signatures: []string{
-			"DB2", "CLI Driver", "SQLCODE", "SQLSTATE",
+			"DB2", "CLI Driver", "SQLCODE",
 		},
 	},
 }

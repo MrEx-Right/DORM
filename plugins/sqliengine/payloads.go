@@ -31,6 +31,9 @@ var DBErrors = []string{
 	"SQLite/JDBCDriver", "sqlite3.OperationalError",
 	"SQLITE_ERROR", "unrecognized token",
 
+	// PHP Data Objects, any database
+	"SQLSTATE[",
+
 	// Generic
 	"System.Data.SqlClient.SqlException", "Syntax error in query",
 	"SQL command not properly ended", "unexpected end of SQL command",
