@@ -2,18 +2,19 @@ package bflaengine
 
 import (
 	"DORM/models"
-	"bytes"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
 // TestMethodTampering is Phase 3 (BOLA via method swap): replays successful
-// GET requests using PUT/DELETE/PATCH to test whether write/delete
-// authorization is enforced separately from read authorization.
-func TestMethodTampering(client *http.Client, baseURL string, target models.ScanTarget, tokenA, tokenB string) *models.Vulnerability {
+// GET requests using PATCH/PUT to test whether write authorization is enforced
+// separately from read authorization. The object is sent its own content, so a
+// server that takes it changes nothing. DELETE is tried on a record that does
+// not exist (TestDelete).
+func TestMethodTampering(rc *models.RunContext, client *http.Client, baseURL string, target models.ScanTarget, tokenA, tokenB string) *models.Vulnerability {
 	testIDs := []string{"1", "2", "3"}
 
 	for _, pattern := range ObjectPatterns {
@@ -38,7 +39,7 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 				continue
 			}
 			getStatus := getResp.StatusCode
-			getBody := models.ReadBody(getResp, 16384)
+			getBody := models.ReadBody(getResp, 65536)
 
 			// Only attempt method tampering on endpoints that return 200 via GET
 			if getStatus != 200 || len(getBody) < 10 {
@@ -50,20 +51,21 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 				continue
 			}
 
-			// Method tampering: attempt PUT / DELETE / PATCH
+			// Method tampering: save the object as it is
 			for _, method := range DangerousMethods {
-				// Minimal JSON body for PUT/PATCH requests
-				var bodyReader io.Reader
-				if method == "PUT" || method == "PATCH" {
-					bodyReader = bytes.NewBufferString(`{"test":"bfla_probe","id":"` + id + `"}`)
+				payload, ok := ownContent(method, getBody)
+				if !ok {
+					continue
 				}
-
+				if !rc.MayWrite(method + " " + ep) {
+					break
+				}
 				var methodReq *http.Request
 				// Use Token B (or anonymous) — lower privilege than the object owner
 				if tokenB != "" {
-					methodReq, err = NewBFLARequest(method, fullURL, tokenB, bodyReader)
+					methodReq, err = NewBFLARequest(method, fullURL, tokenB, strings.NewReader(payload))
 				} else {
-					methodReq, err = http.NewRequest(method, fullURL, bodyReader)
+					methodReq, err = http.NewRequest(method, fullURL, strings.NewReader(payload))
 					if methodReq != nil {
 						methodReq.Header.Set("Content-Type", "application/json")
 					}
@@ -76,7 +78,7 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 				if err != nil {
 					continue
 				}
-				methodBody := models.ReadBody(methodResp, 16384)
+				methodBody := models.ReadBody(methodResp, 65536)
 				methodStatus := methodResp.StatusCode
 
 				// Success criteria:
@@ -90,7 +92,7 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 				//    and DELETE too, and nothing was written
 				isSuccess := (methodStatus == 200 || methodStatus == 201 || methodStatus == 204) &&
 					!ContainsSoftError(methodBody) &&
-					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything() &&
+					!models.ProbeSibling(client, fullURL, method, "application/json", payload).AcceptsAnything() &&
 					!ignoresMethod(client, fullURL, tokenB, getBody, methodBody)
 
 				if isSuccess {
@@ -124,7 +126,7 @@ func TestMethodTampering(client *http.Client, baseURL string, target models.Scan
 
 // TestCrossTenantMethodAccess is Phase 4: uses Token B to perform destructive
 // methods on objects confirmed (via Token A) to belong to a different user.
-func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target models.ScanTarget, tokenA, tokenB string) *models.Vulnerability {
+func TestCrossTenantMethodAccess(rc *models.RunContext, client *http.Client, baseURL string, target models.ScanTarget, tokenA, tokenB string) *models.Vulnerability {
 	testIDs := []string{"1", "2", "3", "4", "5"}
 
 	for _, pattern := range ObjectPatterns {
@@ -141,7 +143,7 @@ func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target mod
 			if err != nil {
 				continue
 			}
-			bodyA := models.ReadBody(respA, 32768)
+			bodyA := models.ReadBody(respA, 65536)
 			if respA.StatusCode != 200 || len(bodyA) < 20 {
 				continue
 			}
@@ -152,14 +154,16 @@ func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target mod
 			// Brief delay to avoid triggering rate-limits between requests
 			time.Sleep(150 * time.Millisecond)
 
-			// Attempt DELETE/PUT on the same object using Token B (non-owner)
-			for _, method := range []string{"DELETE", "PUT"} {
-				var bodyReader io.Reader
-				if method == "PUT" {
-					bodyReader = bytes.NewBufferString(`{"role":"admin","status":"active"}`)
+			// Save the same object as it is, using Token B (non-owner)
+			for _, method := range DangerousMethods {
+				payload, ok := ownContent(method, bodyA)
+				if !ok {
+					continue
 				}
-
-				reqB, err := NewBFLARequest(method, fullURL, tokenB, bodyReader)
+				if !rc.MayWrite(method + " " + ep) {
+					break
+				}
+				reqB, err := NewBFLARequest(method, fullURL, tokenB, strings.NewReader(payload))
 				if err != nil {
 					continue
 				}
@@ -167,10 +171,10 @@ func TestCrossTenantMethodAccess(client *http.Client, baseURL string, target mod
 				if err != nil {
 					continue
 				}
-				bodyB := models.ReadBody(respB, 16384)
+				bodyB := models.ReadBody(respB, 65536)
 
 				if (respB.StatusCode == 200 || respB.StatusCode == 204) && !ContainsSoftError(bodyB) &&
-					!models.ProbeSibling(client, fullURL, method, "application/json", siblingBody(method, id)).AcceptsAnything() &&
+					!models.ProbeSibling(client, fullURL, method, "application/json", payload).AcceptsAnything() &&
 					!ignoresMethod(client, fullURL, tokenB, bodyA, bodyB) {
 					return &models.Vulnerability{
 						Target:   target,
@@ -225,18 +229,110 @@ func ignoresMethod(client *http.Client, fullURL, token, getBody, body string) bo
 	if err != nil {
 		return false
 	}
-	ctrl := models.ReadBody(resp, 16384)
+	ctrl := models.ReadBody(resp, 65536)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false
 	}
 	return ctrl == body
 }
 
-// siblingBody is the request body the method-tampering probes send, reused
-// for the random-sibling control request so both differ only in the path.
-func siblingBody(method, id string) string {
-	if method == "PUT" || method == "PATCH" {
-		return `{"test":"bfla_probe","id":"` + id + `"}`
+// ownContent is the body that saves an object as it is: what GET returned,
+// without the envelope an API may put around it. PATCH changes only what it
+// names, so it can also be sent with nothing at all; PUT replaces the object,
+// so it is left out when the content is unknown.
+func ownContent(method, getBody string) (body string, ok bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(getBody), &obj) != nil || len(obj) == 0 {
+		return "{}", method == http.MethodPatch
 	}
-	return ""
+	for _, k := range []string{"data", "result", "user", "item", "order", "account", "profile", "invoice", "document", "ticket"} {
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(obj[k], &inner) == nil && len(inner) > 0 {
+			return string(obj[k]), true
+		}
+	}
+	return getBody, true
+}
+
+// TestDelete asks for the deletion of a record that does not exist. A server
+// that checks who is asking refuses (401, 403) before it looks for the record;
+// one that answers "deleted" does not check. No real record is touched, so
+// this shows the missing check and not its effect.
+func TestDelete(rc *models.RunContext, client *http.Client, baseURL string, target models.ScanTarget, tokenB string) *models.Vulnerability {
+	const nobody = "987654321"
+	send := func(method, path string) (status int, body string) {
+		req, err := http.NewRequest(method, baseURL+path, nil)
+		if err != nil {
+			return 0, ""
+		}
+		req.Header.Set("Accept", "application/json")
+		if tokenB != "" {
+			models.SetAccount(req, tokenB)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, ""
+		}
+		return resp.StatusCode, models.ReadBody(resp, 65536)
+	}
+	accepted := func(status int, body string) bool {
+		return (status == 200 || status == 202 || status == 204) && !ContainsSoftError(body) && !notFoundText(body)
+	}
+	for _, pattern := range ObjectPatterns {
+		if rc.Done() {
+			return nil
+		}
+		collection := strings.TrimSuffix(pattern, "{ID}")
+		// Worth asking only where the API has such a collection at all.
+		known := false
+		for _, id := range []string{"1", "2", "3"} {
+			if st, body := send("GET", collection+id); st == 200 && len(body) >= 10 {
+				known = true
+				break
+			}
+		}
+		if !known {
+			continue
+		}
+		if st, _ := send("GET", collection+nobody); st != 404 && st != 410 && st != 400 {
+			continue // a page for any number, or it does exist
+		}
+		if !rc.MayWrite("DELETE " + collection + nobody) {
+			continue
+		}
+		status, body := send("DELETE", collection+nobody)
+		if !accepted(status, body) {
+			continue
+		}
+		// An address outside the API is refused: the server does not simply
+		// say yes to every DELETE.
+		if st, b := send("DELETE", "/dorm-nx-"+models.RandomToken()+"/"+nobody); st == 0 || accepted(st, b) {
+			continue
+		}
+		who := "a request without a login"
+		if tokenB != "" {
+			who = "the second test account"
+		}
+		return &models.Vulnerability{
+			Target:   target,
+			Name:     "BOLA Suspected — DELETE Is Not Refused",
+			Severity: "HIGH",
+			CVSS:     8.1,
+			Description: fmt.Sprintf(
+				"The API answers \"done\" when %s asks it to delete a record, and does not refuse.\n\n"+
+					"Request: DELETE %s\nAnswer: HTTP %d\n\n"+
+					"The record does not exist, so nothing was deleted. Confirm by hand with a test record of another user.",
+				who, collection+nobody, status,
+			),
+			Solution:  "Check for every DELETE who is asking and whether the record is theirs, before looking the record up, and answer 401 or 403 otherwise.",
+			Reference: "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+		}
+	}
+	return nil
+}
+
+// notFoundText reports whether a 200 answer says that there is no such record.
+func notFoundText(body string) bool {
+	l := strings.ToLower(body)
+	return strings.Contains(l, "not found") || strings.Contains(l, "no such") || strings.Contains(l, "does not exist") || strings.Contains(l, "error")
 }

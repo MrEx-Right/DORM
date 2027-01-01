@@ -2,6 +2,7 @@ package main
 
 import (
 	"DORM/models"
+	"DORM/sitemapper"
 	"DORM/traffic"
 	"context"
 	"fmt"
@@ -30,11 +31,13 @@ type Engine struct {
 	OnTimeout      func(t PluginTimeout) // a run stopped at its time limit (nil = none)
 	OnUnanswered   func(t PluginTimeout) // a run whose requests mostly got no answer (nil = none)
 	OnCrashed      func(t PluginTimeout) // a run that ended in a panic (nil = none)
+	OnHeldBack     func(t PluginTimeout) // a run that did not send everything, see Held (nil = none)
 	AllowedPlugins map[string]bool
 	Ctx            context.Context
 	Route          *scanRoute      // the scan's route; each run gets a jobRoute on it (nil = shared client)
 	Policy         models.Policy   // the scan's WAF Bypass settings
 	Accounts       [2]string       // test accounts for the cross-user checks (rc.Account)
+	AllowWrites    bool            // checks may leave something behind on the target (rc.WritesAllowed)
 	Settings       ScanSettings    // Settings page: requests per plugin, time limits
 	plugins        []enginePlugin  // in queue order
 	seen           map[string]bool // host + name + description of reported findings
@@ -48,8 +51,10 @@ type enginePlugin struct {
 
 // PluginTimeout is one plugin run that did not check its target: the engine
 // stopped it at its time limit, and whatever it would have found is lost, or
-// (Lost > 0) it finished, but half or more of its requests got no answer. The
-// scan says so instead of passing as clean.
+// (Lost > 0) it finished, but half or more of its requests got no answer, or
+// (Crashed) it ended in an error of its own, or (Held > 0) it left requests
+// out that could change something on the target. The scan says so instead of
+// passing as clean.
 type PluginTimeout struct {
 	Plugin string `json:"plugin"`
 	Target string `json:"target"`          // ip:port, or ip for a host with no open port
@@ -58,6 +63,9 @@ type PluginTimeout struct {
 	Lost   int    `json:"lost,omitempty"`  // those without an answer
 
 	Crashed bool     `json:"crashed,omitempty"`
+	Held    int      `json:"held,omitempty"`   // requests or steps left out
+	Reason  string   `json:"reason,omitempty"` // why: "writes" (no permission) or "risky" (deletes, pays, logs out)
+	Where   []string `json:"where,omitempty"`  // some of them
 }
 
 // firstSighting reports whether v is new for this scan. A CDN answers on
@@ -213,6 +221,32 @@ func (e *Engine) Start() {
 	wg.Wait()
 }
 
+// RestoreForms puts the settings forms of the site back to what they showed
+// before the scan. Every check that may write sends forms, each with its own
+// text in them, and the last one's stayed.
+func (e *Engine) RestoreForms(hosts []string) {
+	if !e.AllowWrites || e.Route == nil || e.Ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(e.Ctx, time.Minute)
+	defer cancel()
+	src := traffic.Source{Plugin: "Restore forms", Run: traffic.NewRun()}
+	deadline, _ := ctx.Deadline()
+	rc := &models.RunContext{Ctx: ctx, Policy: e.Policy, Source: src, Accounts: e.Accounts, AllowWrites: true, MaxInFlight: e.Settings.EngineWorkers, Deadline: deadline}
+	rc.Route = e.Route.forJob(e.Policy, src, writeGuard{writes: true})
+	for _, host := range hosts {
+		for _, f := range sitemapper.Forms(host) {
+			if ctx.Err() != nil {
+				return
+			}
+			if f.Method != http.MethodPost || f.Lookup() || f.Risky() || f.HasPassword() || f.HasCaptcha() {
+				continue
+			}
+			sitemapper.NewFormSession(rc, false).Restore(f)
+		}
+	}
+}
+
 // targetLabel is ip:port, or ip for a host with no open port.
 func targetLabel(t models.ScanTarget) string {
 	return strings.TrimSuffix(fmt.Sprintf("%s:%d", t.IP, t.Port), ":0")
@@ -240,10 +274,11 @@ func (e *Engine) runJob(j job) bool {
 	jobCtx, endJob := context.WithCancel(e.Ctx)
 	limit := e.pluginLimit(p)
 	src := traffic.Source{Plugin: p.plugin.Name(), Run: traffic.NewRun()}
-	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Source: src, Accounts: e.Accounts, MaxInFlight: e.Settings.EngineWorkers, Deadline: time.Now().Add(limit)}
+	_, authored := p.plugin.(interface{ UserAuthored() })
+	rc := &models.RunContext{Ctx: jobCtx, Policy: e.Policy, Source: src, Accounts: e.Accounts, AllowWrites: e.AllowWrites || authored, MaxInFlight: e.Settings.EngineWorkers, Deadline: time.Now().Add(limit)}
 	var jr *jobRoute
 	if e.Route != nil {
-		jr = e.Route.forJob(e.Policy, src)
+		jr = e.Route.forJob(e.Policy, src, writeGuard{writes: rc.AllowWrites, off: authored})
 		rc.Route = jr
 	}
 	abandon := func() {
@@ -284,6 +319,7 @@ func (e *Engine) runJob(j job) bool {
 		if res.crashed && e.OnCrashed != nil && e.Ctx.Err() == nil {
 			e.OnCrashed(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Crashed: true})
 		}
+		e.reportHeld(p, target, jr)
 		if vuln != nil && e.firstSighting(vuln) {
 			e.mu.Lock()
 			e.Results = append(e.Results, *vuln)
@@ -301,6 +337,7 @@ func (e *Engine) runJob(j job) bool {
 		// Abandoned: it keeps running until it returns, but its
 		// requests and dials are refused from now on.
 		abandon()
+		e.reportHeld(p, target, jr)
 		log.Printf("[!] plugin %q timed out on %s:%d after %s — abandoned", p.plugin.Name(), target.IP, target.Port, limit)
 		if e.OnTimeout != nil {
 			e.OnTimeout(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Limit: int(limit / time.Second)})
@@ -310,6 +347,19 @@ func (e *Engine) runJob(j job) bool {
 		return false
 	}
 	return true
+}
+
+// reportHeld tells what the run left out because it could change something on
+// the target.
+func (e *Engine) reportHeld(p *enginePlugin, target models.ScanTarget, jr *jobRoute) {
+	if jr == nil || e.OnHeldBack == nil || e.Ctx.Err() != nil {
+		return
+	}
+	for r, reason := range map[models.HeldReason]string{models.HeldWrites: "writes", models.HeldRisky: "risky"} {
+		if n, where := jr.held.get(r); n > 0 {
+			e.OnHeldBack(PluginTimeout{Plugin: p.plugin.Name(), Target: targetLabel(target), Held: n, Reason: reason, Where: where})
+		}
+	}
 }
 
 // ==========================================

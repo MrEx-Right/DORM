@@ -55,21 +55,30 @@ func (p *BFLABOLAPlugin) Run(rc *models.RunContext, target models.ScanTarget) *m
 
 	// ==================================================================
 	// PHASE 3: HTTP METHOD TAMPERING ON OBJECTS (BOLA via Method Swap)
-	// Replay successful GET requests using PUT/DELETE/PATCH to test
-	// whether write/delete authorization is enforced separately
+	// Replay successful GET requests using PATCH/PUT to test whether write
+	// authorization is enforced separately
 	// ==================================================================
-	if result := TestMethodTampering(client, baseURL, target, tokenA, tokenB); result != nil {
+	if result := TestMethodTampering(rc, client, baseURL, target, tokenA, tokenB); result != nil {
 		return result
 	}
 
 	// ==================================================================
 	// PHASE 4: CROSS-TENANT OBJECT ACCESS VIA METHOD CHANGE
-	// Use Token B to perform destructive methods on objects owned by Token A
+	// Use Token B to save objects owned by Token A
 	// ==================================================================
 	if tokenA != "" && tokenB != "" {
-		if result := TestCrossTenantMethodAccess(client, baseURL, target, tokenA, tokenB); result != nil {
+		if result := TestCrossTenantMethodAccess(rc, client, baseURL, target, tokenA, tokenB); result != nil {
 			return result
 		}
+	}
+
+	// ==================================================================
+	// PHASE 5: DELETE WITHOUT A LOGIN OR AS ANOTHER USER
+	// On a record that does not exist. With one account alone, an accepted
+	// DELETE may be that account's right.
+	// ==================================================================
+	if tokenB != "" || rc.Account(0) == "" {
+		return TestDelete(rc, client, baseURL, target, tokenB)
 	}
 
 	return nil

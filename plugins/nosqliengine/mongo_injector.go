@@ -17,6 +17,7 @@ import (
 func RunMongoJSONInjection(client *http.Client, baseURL string, target models.ScanTarget) *models.Vulnerability {
 	postEndpoints := []string{"/login", "/api/login", "/auth", "/api/auth", "/user/login", "/signin"}
 	jsonPayloads := GetJSONPayloads()
+	client = models.AsksOnlyClient(client) // wrong logins
 
 	for _, ep := range postEndpoints {
 		targetURL := baseURL + ep

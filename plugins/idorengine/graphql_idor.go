@@ -20,6 +20,7 @@ func RunGraphQLIDOR(client *http.Client, baseURL string, target models.ScanTarge
 		return nil
 	}
 
+	client = models.AsksOnlyClient(client) // queries only
 	gqlEndpoints := []string{"/graphql", "/api/graphql", "/v1/graphql"}
 
 	for _, ep := range gqlEndpoints {

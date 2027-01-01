@@ -160,7 +160,8 @@ var pluginCatalog = buildCatalog([]pd{
 	plugin("race-condition", catLogic, func() models.ScannerPlugin { return &plugins.RaceConditionPlugin{} }),
 	plugin("cache-poisoning", catLogic, func() models.ScannerPlugin { return &plugins.WebCachePoisoningPlugin{} }),
 	plugin("cache-deception", catLogic, func() models.ScannerPlugin { return &plugins.WCDPlugin{} }),
-	plugin("file-upload", catLogic, func() models.ScannerPlugin { return &plugins.FileUploadPlugin{} }),
+	{ID: "file-upload", Category: catLogic, Writes: true,
+		New: func() models.ScannerPlugin { return &plugins.FileUploadPlugin{} }},
 	plugin("wordpress-enum", catVuln, func() models.ScannerPlugin { return &plugins.WPEnumPlugin{} }),
 	plugin("bypass-403", catAuth, func() models.ScannerPlugin { return &plugins.Bypass403Plugin{} }),
 	plugin("bfla-bola", catAuth, func() models.ScannerPlugin { return &bflaengine.BFLABOLAPlugin{} }),
@@ -229,6 +230,21 @@ func resolvePluginFilter(raw string) string {
 		parts[i] = p
 	}
 	return strings.Join(parts, ",")
+}
+
+// onlyWrites reports whether every plugin a scan asks for (plugins=) needs
+// the permission to write to the target.
+func onlyWrites(raw string) bool {
+	if raw == "" || raw == "ALL" {
+		return false
+	}
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if !pluginByID[p].Writes && !pluginByName[p].Writes {
+			return false
+		}
+	}
+	return true
 }
 
 // pluginGroup is one Plugins page section.

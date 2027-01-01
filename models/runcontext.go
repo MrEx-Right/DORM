@@ -33,15 +33,24 @@ func (p Policy) Delay() time.Duration { return bypassers.Delay(p.DelayMs, p.Jitt
 // scan's policy, ended on its own when the run is abandoned. Wired by main
 // (client.go).
 type JobRoute interface {
-	Client() *http.Client             // the scan client, with the user's auth header
-	AnonTransport() http.RoundTripper // the same route without the auth header
-	UserAgent() string                // the User-Agent for a request this run builds by hand
-	Done() bool                       // the run was abandoned (timeout) or the scan ended
+	Client() *http.Client               // the scan client, with the user's auth header
+	AnonTransport() http.RoundTripper   // the same route without the auth header
+	UserAgent() string                  // the User-Agent for a request this run builds by hand
+	Done() bool                         // the run was abandoned (timeout) or the scan ended
+	HeldBack(r HeldReason, what string) // notes a request that was not sent
 
 	// Connect runs dial, which opens a raw connection to address, when the
 	// host has a free slot, and notes whether the host answered.
 	Connect(ctx context.Context, address string, dial func() (net.Conn, error)) (net.Conn, error)
 }
+
+// HeldReason is why a request was not sent.
+type HeldReason int
+
+const (
+	HeldWrites HeldReason = iota // it may store something, and the user did not allow that
+	HeldRisky                    // it may delete, pay or log out: left to the user
+)
 
 // ErrRunDone is what a plugin run's dial returns after the run was abandoned
 // or its scan ended.
@@ -62,6 +71,11 @@ type RunContext struct {
 	// Accounts are the scan's two test accounts for the cross-user checks
 	// (IDOR, BFLA/BOLA): the Auth Options header and the second account.
 	Accounts [2]string
+
+	// AllowWrites is the user's permission for checks that leave something
+	// behind on the target (the New Scan page's switch); read it through
+	// WritesAllowed().
+	AllowWrites bool
 
 	// MaxInFlight is the Settings page's requests-per-plugin value; read it
 	// through Workers(), which also honours the scan's delay.
@@ -93,6 +107,28 @@ func (rc *RunContext) ScanPolicy() Policy {
 		return Policy{}
 	}
 	return rc.Policy
+}
+
+// WritesAllowed reports whether this run may leave something behind on the
+// target: a stored test entry, a setting that is changed and set back.
+func (rc *RunContext) WritesAllowed() bool { return rc != nil && rc.AllowWrites }
+
+// MayWrite is WritesAllowed for one request or step, named by what ("POST
+// /upload"). Without the permission it notes that this was left out, so the
+// scan can say what it did not check.
+func (rc *RunContext) MayWrite(what string) bool {
+	if rc.WritesAllowed() {
+		return true
+	}
+	rc.HeldBack(HeldWrites, what)
+	return false
+}
+
+// HeldBack notes a request the check did not send.
+func (rc *RunContext) HeldBack(r HeldReason, what string) {
+	if route := rc.route(); route != nil {
+		route.HeldBack(r, what)
+	}
 }
 
 // Client returns the HTTP client for this run.

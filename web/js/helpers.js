@@ -45,24 +45,45 @@ async function apiJSON(url, opts) {
 // --- PLUGIN TIME LIMIT ---
 // A plugin run the engine abandons at its time limit loses everything it
 // would have found. Without saying so, such a scan just looks empty.
-// timeouts: [{plugin, target, limit}], and [{plugin, target, sent, lost}] for
-// runs that finished without an answer to half or more of their requests.
+// What a scan did not check, one entry per plugin run:
+//   {plugin, target, limit}                stopped at its time limit
+//   {plugin, target, sent, lost}           half or more of its requests got no answer
+//   {plugin, target, crashed}              ended in an error of its own
+//   {plugin, target, held, reason, where}  requests left out: reason "writes"
+//                                          (the user did not allow them) or
+//                                          "risky" (they delete, pay, log out)
 // One quiet line above the findings; a click opens the list.
 function buildTimeoutNoticeHTML(all, open = false) {
-    const stopped = (all || []).filter(t => !t.lost);
-    const unanswered = (all || []).filter(t => t.lost);
-    if (!stopped.length && !unanswered.length) return '';
-    const runs = n => `${n} plugin run${n > 1 ? 's' : ''}`;
+    const runs = all || [];
+    const held = why => runs.filter(t => t.held && t.reason === why);
+    const crashed = runs.filter(t => t.crashed);
+    const unanswered = runs.filter(t => t.lost);
+    const stopped = runs.filter(t => !t.lost && !t.crashed && !t.held);
+    const writes = held('writes'), risky = held('risky');
+    const plugins = list => new Set(list.map(t => t.plugin)).size;
+    const count = (n, what) => `${n} ${what}${n > 1 ? 's' : ''}`;
     const parts = [];
-    if (stopped.length) parts.push(`${runs(stopped.length)} ran out of time`);
-    if (unanswered.length) parts.push(`${parts.length ? unanswered.length : runs(unanswered.length)} got no answers`);
+    const add = (list, text) => { if (list.length) parts.push(`${parts.length ? list.length : count(list.length, 'plugin run')} ${text}`); };
+    add(crashed, 'crashed');
+    add(stopped, 'ran out of time');
+    add(unanswered, 'got no answers');
+    if (writes.length) parts.push(`${count(plugins(writes), 'check')} left out requests that write`);
+    if (risky.length) parts.push('dangerous buttons and links left alone');
+    if (!parts.length) return '';
+    const where = t => (t.where || []).join(', ') + (t.held > (t.where || []).length && (t.where || []).length >= 8 ? ', ...' : '');
     return `<details class="run-notice"${open ? ' open' : ''}>
         <summary><i class="fas fa-hourglass-end"></i> ${parts.join(' · ')}</summary>
         <div class="run-notice-body">
+            ${runListHTML(crashed, 'Ended in an error inside DORM', t => t.target,
+        'Not checked, so not proven safe. The details are in the DORM window.')}
             ${runListHTML(stopped, `Stopped at ${timeoutLimitText(stopped)}, findings lost`, t => t.target,
         'Usually the WAF Bypass delay, or a slow target. Shorten the delay, or raise the time limit on the Settings page.')}
             ${runListHTML(unanswered, 'Half or more of the requests got no answer', t => `${t.target} (${t.lost} of ${t.sent})`,
         'Not checked, so not proven safe. The target may be overloaded, down, or blocking the scan.')}
+            ${runListHTML(writes, 'Left out, because they may store or change something', where,
+        'To test these too, turn on "Allow checks that write to the target" on the New Scan page.')}
+            ${runListHTML(risky, 'Found but not carried out, because they may delete, pay or log out', where,
+        'The addresses are on the Site Map page. Test them by hand.')}
         </div>
     </details>`;
 }
@@ -71,11 +92,11 @@ function runListHTML(runs, title, label, hint) {
     if (!runs.length) return '';
     const byPlugin = new Map();
     for (const r of runs) {
-        if (!byPlugin.has(r.plugin)) byPlugin.set(r.plugin, []);
-        byPlugin.get(r.plugin).push(label(r));
+        if (!byPlugin.has(r.plugin)) byPlugin.set(r.plugin, new Set());
+        String(label(r)).split(', ').filter(Boolean).forEach(x => byPlugin.get(r.plugin).add(x));
     }
     const rows = [...byPlugin].map(([name, targets]) =>
-        `<li>${escapeHtml(name)} <span class="timeout-notice-dim">${escapeHtml(targets.join(', '))}</span></li>`).join('');
+        `<li>${escapeHtml(name)} <span class="timeout-notice-dim">${escapeHtml([...targets].join(', '))}</span></li>`).join('');
     return `<div class="run-notice-title">${escapeHtml(title)}</div><ul>${rows}</ul><div class="timeout-notice-hint">${escapeHtml(hint)}</div>`;
 }
 

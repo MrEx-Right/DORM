@@ -306,6 +306,10 @@ func (p *TomcatManagerPlugin) Run(rc *models.RunContext, target models.ScanTarge
 	}
 
 	// ── PHASE 4: WAR Shell Deployment (RCE Escalation) ────────────────
+	// The login is proven; installing an application is a change.
+	if !rc.MayWrite("PUT /manager/text/deploy") {
+		return buildCredVuln(target, found.URL, validUser, validPass)
+	}
 	warBytes, err := buildWARInMemory()
 	if err != nil || len(warBytes) == 0 {
 		// Fall back to credential finding without RCE

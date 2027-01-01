@@ -20,6 +20,10 @@ type DynamicPlugin struct {
 
 func (d *DynamicPlugin) Name() string { return d.Template.Name }
 
+// UserAuthored marks a check whose requests the user wrote: they are sent as
+// they are, also those that change something on the target.
+func (d *DynamicPlugin) UserAuthored() {}
+
 func (d *DynamicPlugin) Run(rc *models.RunContext, target models.ScanTarget) *models.Vulnerability {
 	if !models.IsWebPort(target.Port) {
 		return nil

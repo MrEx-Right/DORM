@@ -99,7 +99,7 @@ function startScan() {
     const cveRadar = false; // Toggle was removed from UI
 
     // Assign to global variable (Notice: query param is now "targets")
-    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&${morphRouteQuery()}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}${auth2.trim() ? '&auth2=' + encodeURIComponent(auth2.trim()) : ''}${oast.trim() ? '&oast=' + encodeURIComponent(oast.trim()) : ''}`);
+    scanEventSource = new EventSource(`/scan?targets=${encodeURIComponent(targetString)}&plugins=${encodeURIComponent(selected.join(","))}&auth=${encodeURIComponent(authHeader)}&${morphRouteQuery()}&wafDelay=${wafDelay}&wafJitter=${wafJitter}&wafNullByte=${wafNullByte}&wafUEP=${wafUEP}&wafCaseAlt=${wafCaseAlt}&wafHPP=${wafHPP}${auth2.trim() ? '&auth2=' + encodeURIComponent(auth2.trim()) : ''}${oast.trim() ? '&oast=' + encodeURIComponent(oast.trim()) : ''}${document.getElementById('writeTestsToggle').checked ? '&writeTests=true' : ''}`);
 
     scanEventSource.onmessage = (e) => {
         let data;
@@ -159,7 +159,7 @@ function startScan() {
         }
 
         // A plugin run whose requests mostly got no answer.
-        if (data.Status === "UNANSWERED") {
+        if (["UNANSWERED", "CRASHED", "HELD"].includes(data.Status)) {
             liveTimeouts.push({ plugin: data.plugin, target: data.target, sent: data.sent, lost: data.lost });
             redrawLiveTimeouts();
             return;

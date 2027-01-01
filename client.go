@@ -197,9 +197,10 @@ func (s *scanRoute) end() {
 
 // forJob returns the route of one plugin run under policy p. src is how its
 // requests are listed on the Proxy page.
-func (s *scanRoute) forJob(p models.Policy, src traffic.Source) *jobRoute {
-	j := &jobRoute{policy: p, limiter: s.limiter, login: s.login, run: src.Run, scanClosed: s.closed}
-	rt := UARoundTripper{Proxied: s.base, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy, Source: src, Passive: s.passive, Limiter: s.limiter, Stats: &j.stats}
+// guard is what the run may do to the target.
+func (s *scanRoute) forJob(p models.Policy, src traffic.Source, guard writeGuard) *jobRoute {
+	j := &jobRoute{guard: guard, policy: p, limiter: s.limiter, login: s.login, run: src.Run, scanClosed: s.closed}
+	rt := UARoundTripper{Proxied: s.base, Login: s.login, MaxBody: maxScanBody, ViaProxy: s.viaProxy, Closed: s.closed, JobDone: &j.done, Policy: &j.policy, Source: src, Passive: s.passive, Limiter: s.limiter, Stats: &j.stats, Guard: &j.guard, Held: j.HeldBack}
 	anon := rt
 	j.anon = &anon
 	rt.AuthHeader = s.auth
@@ -220,6 +221,8 @@ type jobRoute struct {
 	scanClosed *atomic.Bool
 	done       atomic.Bool
 	stats      runStats
+	guard      writeGuard
+	held       heldBack
 }
 
 func (j *jobRoute) Client() *http.Client             { return j.client }
@@ -227,6 +230,77 @@ func (j *jobRoute) AnonTransport() http.RoundTripper { return j.anon }
 func (j *jobRoute) UserAgent() string                { return morphUserAgent() }
 func (j *jobRoute) Done() bool                       { return j.done.Load() || j.scanClosed.Load() }
 func (j *jobRoute) abandon()                         { j.done.Store(true) }
+
+func (j *jobRoute) HeldBack(r models.HeldReason, what string) { j.held.add(r, what) }
+
+// writeGuard is what a run may do to the target.
+type writeGuard struct {
+	writes bool // requests may change something: the user's permission
+	off    bool // nothing is held back: a template the user wrote sends what it says
+}
+
+// heldBack counts the requests of a plugin run that were not sent, and keeps
+// where the first different ones would have gone.
+type heldBack struct {
+	mu   sync.Mutex
+	n    [2]int
+	what [2][]string
+}
+
+// maxHeldExamples is how many addresses a run names.
+const maxHeldExamples = 8
+
+func (h *heldBack) add(r models.HeldReason, what string) {
+	if method, u, ok := strings.Cut(what, " "); ok && strings.Contains(u, "://") {
+		what = method + " " + sitemapper.ShortAddress(u)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.n[r]++
+	if len(h.what[r]) < maxHeldExamples && !slices.Contains(h.what[r], what) {
+		h.what[r] = append(h.what[r], what)
+	}
+}
+
+func (h *heldBack) get(r models.HeldReason) (n int, what []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n[r], slices.Clone(h.what[r])
+}
+
+// errHeldBack is what a request gets that was not sent because it may change
+// something on the target.
+var errHeldBack = errors.New("dorm: request not sent, it may change something on the target")
+
+// heldBack reports whether req must not be sent, and notes it. This is the
+// one place every request of every check passes; before v2.3.0 the
+// permission was up to each plugin, and most never asked.
+func (urt *UARoundTripper) heldBack(req *http.Request) bool {
+	if urt.Guard == nil || urt.Guard.off || urt.Login == nil {
+		return false
+	}
+	u := req.URL.String()
+	what := req.Method + " " + u
+	// Logging out would leave the rest of the scan without its login.
+	if (req.Method == http.MethodGet || req.Method == http.MethodPost) && urt.Login.carried(req) && sitemapper.EndsSession(u) {
+		urt.Held(models.HeldRisky, what)
+		return true
+	}
+	host := urt.Login.target(req.URL.Hostname())
+	// The permission to write is not one to delete the account the scan uses.
+	if sitemapper.DeletesAt(host, req.Method, u) {
+		urt.Held(models.HeldRisky, what)
+		return true
+	}
+	if urt.Guard.writes || models.IsAsksOnly(req) {
+		return false
+	}
+	if !sitemapper.Writes(host, req.Method, u) {
+		return false
+	}
+	urt.Held(models.HeldWrites, what)
+	return true
+}
 
 // SetActiveClient builds the route for a new scan and makes its root-policy
 // client the active one (models.GetClient, the pre-scan crawlers). The
@@ -247,7 +321,7 @@ func SetActiveClient(auth, auth2 string, hosts []string, proxyEnabled bool, prox
 	route.passive = newPassiveFindings(route.login)
 	currentPassive.Store(route.passive)
 	traffic.Reset() // the Proxy page shows one scan at a time
-	rootRoute := route.forJob(root, traffic.Source{Plugin: "Pre-scan"})
+	rootRoute := route.forJob(root, traffic.Source{Plugin: "Pre-scan"}, writeGuard{})
 	bg := &UARoundTripper{Proxied: customTransport, ViaProxy: proxyFunc != nil, Background: true, Source: backgroundSource}
 
 	proxyURL := ""
@@ -294,6 +368,7 @@ type cappedBody struct {
 // scanLogin is what a scan logs in with, and the hosts that may see it.
 type scanLogin struct {
 	hosts   []string
+	names   []string    // the same as the user typed them: the site map's key
 	headers [][2]string // name and value of each test account's header
 }
 
@@ -301,6 +376,7 @@ func newScanLogin(hosts []string, accounts ...string) *scanLogin {
 	l := &scanLogin{}
 	for _, h := range hosts {
 		l.hosts = append(l.hosts, asciiHost(h))
+		l.names = append(l.names, h)
 	}
 	for _, a := range accounts {
 		req := &http.Request{Header: http.Header{}}
@@ -316,9 +392,22 @@ func newScanLogin(hosts []string, accounts ...string) *scanLogin {
 
 // allowed reports whether host is one of the scan's targets, its www twin or
 // a subdomain of it.
-func (l *scanLogin) allowed(host string) bool {
+func (l *scanLogin) allowed(host string) bool { return l.target(host) != "" }
+
+// target returns the scan target host belongs to, or "".
+func (l *scanLogin) target(host string) string {
 	host = asciiHost(host)
-	return slices.ContainsFunc(l.hosts, func(t string) bool { return sitemapper.RelatedHost(t, host) })
+	for i, t := range l.hosts {
+		if sitemapper.RelatedHost(t, host) {
+			return l.names[i]
+		}
+	}
+	return ""
+}
+
+// carried reports whether req is logged in with one of the test accounts.
+func (l *scanLogin) carried(req *http.Request) bool {
+	return slices.ContainsFunc(l.headers, func(h [2]string) bool { return strings.Contains(req.Header.Get(h[0]), h[1]) })
 }
 
 // asciiHost is a host name as DNS has it: a target typed as "çiçek.com" is
@@ -356,6 +445,9 @@ type UARoundTripper struct {
 	Passive    *passiveFindings // gets the answers of the scan's targets (nil = nobody)
 	Limiter    *hostLimiter     // the scan's requests in flight per host (nil = no limit)
 	Stats      *runStats        // counts the plugin run's requests (nil = nobody)
+
+	Guard *writeGuard                            // what the run may do to the target (nil = anything)
+	Held  func(r models.HeldReason, what string) // hears of a request that was not sent
 }
 
 // backgroundSource names requests of DORM that belong to no scan.
@@ -372,6 +464,12 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	// Every hop of a redirect comes back through here too.
 	if targetsDORMItself(req.URL) {
 		return nil, errSelfRequest
+	}
+	if urt.Login != nil && urt.Login.allowed(req.URL.Hostname()) {
+		urt.logIn(req)
+	}
+	if urt.heldBack(req) {
+		return nil, errHeldBack
 	}
 
 	// 1. WAF Rate Limiting / Jitter Bypass — first, so the identity below is
@@ -412,14 +510,8 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	// redirect or a script on another host must not receive the login.
 	if urt.Login != nil && !urt.Login.allowed(req.URL.Hostname()) {
 		urt.Login.strip(req)
-	} else if urt.AuthHeader != "" {
-		// Splits the incoming data formatted as "Cookie: SESSID=..."
-		parts := strings.SplitN(urt.AuthHeader, ":", 2)
-		if len(parts) == 2 {
-			key := strings.TrimSpace(parts[0])
-			val := strings.TrimSpace(parts[1])
-			req.Header.Set(key, val)
-		}
+	} else {
+		urt.logIn(req)
 	}
 
 	if !urt.Background {
@@ -435,6 +527,13 @@ func (urt *UARoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		resp.Body = cappedBody{io.LimitReader(resp.Body, urt.MaxBody), resp.Body}
 	}
 	return resp, err
+}
+
+// logIn puts the scan's Auth Options header ("Cookie: SESSID=...") on req.
+func (urt *UARoundTripper) logIn(req *http.Request) {
+	if k, v, ok := strings.Cut(urt.AuthHeader, ":"); ok {
+		req.Header.Set(strings.TrimSpace(k), strings.TrimSpace(v))
+	}
 }
 
 func initFallbackClient() {

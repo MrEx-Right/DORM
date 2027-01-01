@@ -69,7 +69,7 @@ func postMCPJSONRPC(client *http.Client, targetURL, payload, sessionID string) (
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
 
-	resp, err := client.Do(req)
+	resp, err := client.Do(models.AsksOnly(req)) // "initialize" and "tools/list"
 	if err != nil {
 		return nil, "", err
 	}

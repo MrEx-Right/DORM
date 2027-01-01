@@ -103,6 +103,10 @@ func (p *RaceConditionPlugin) Run(rc *models.RunContext, target models.ScanTarge
 	}
 
 	for _, endpoint := range commonEndpoints {
+		// Each address gets dozens of requests: votes, orders, accounts.
+		if endpoint != "/login" && endpoint != "/" && !rc.MayWrite("POST "+endpoint) {
+			continue
+		}
 		targetURL := getURL(target, endpoint)
 		first, ok := send(targetURL)
 		if !ok || first.status == 404 || first.status == 405 {

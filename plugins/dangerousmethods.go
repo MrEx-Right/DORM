@@ -49,6 +49,9 @@ func (p *DangerousMethodsPlugin) Run(rc *models.RunContext, target models.ScanTa
 	testFileName := fmt.Sprintf("/dorm_test_%s.txt", randomID)
 	testContent := fmt.Sprintf("DORM_SECURITY_CHECK_%s", randomID)
 
+	if !rc.MayWrite("PUT /dorm_test.txt") {
+		return nil
+	}
 	reqPut, _ := http.NewRequest("PUT", getURL(target, testFileName), strings.NewReader(testContent))
 	reqPut.Header.Set("Content-Type", "text/plain")
 
@@ -58,7 +61,14 @@ func (p *DangerousMethodsPlugin) Run(rc *models.RunContext, target models.ScanTa
 	}
 	_ = respPut.Body.Close()
 
-	if respPut.StatusCode == 201 || respPut.StatusCode == 200 {
+	if respPut.StatusCode >= 200 && respPut.StatusCode < 300 {
+		// The file goes again, whether or not the check can read it back.
+		defer func() {
+			reqDel, _ := http.NewRequest("DELETE", getURL(target, testFileName), nil)
+			if respDel, err := client.Do(reqDel); err == nil {
+				_ = respDel.Body.Close()
+			}
+		}()
 
 		reqGet, _ := http.NewRequest("GET", getURL(target, testFileName), nil)
 		respGet, err := client.Do(reqGet)
@@ -70,11 +80,6 @@ func (p *DangerousMethodsPlugin) Run(rc *models.RunContext, target models.ScanTa
 			uploadedContent := string(bodyBytes)
 
 			if respGet.StatusCode == 200 && strings.Contains(uploadedContent, testContent) {
-
-				reqDel, _ := http.NewRequest("DELETE", getURL(target, testFileName), nil)
-				if respDel, errDel := client.Do(reqDel); errDel == nil {
-					_ = respDel.Body.Close()
-				}
 
 				return &models.Vulnerability{
 					Target:      target,

@@ -20,6 +20,10 @@ func (p *FileUploadPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 		return nil
 	}
 
+	if !rc.MayWrite("POST /upload (a PHP file)") {
+		return nil
+	}
+
 	client := rc.Client()
 	baseURL := getURL(target, "")
 
@@ -78,7 +82,7 @@ func (p *FileUploadPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 								Name:        "Unrestricted File Upload (RCE Confirmed)",
 								Severity:    "CRITICAL",
 								CVSS:        9.8,
-								Description: fmt.Sprintf("Successfully uploaded and executed a PHP file!\nUpload Endpoint: %s\nExecuted File: %s\nSignature: %s", targetURL, checkURL, signature),
+								Description: fmt.Sprintf("Successfully uploaded and executed a PHP file!\nUpload Endpoint: %s\nExecuted File: %s\nSignature: %s\n\nDORM cannot delete the file (it only prints the signature). Remove it from the server.", targetURL, checkURL, signature),
 								Solution:    "Implement strict file extension whitelisting, remove execute permissions on upload directories, and store files outside the web root.",
 								Reference:   "OWASP Unrestricted File Upload / CWE-434",
 							}
@@ -88,7 +92,7 @@ func (p *FileUploadPlugin) Run(rc *models.RunContext, target models.ScanTarget) 
 								Name:        "Arbitrary File Upload (Stored)",
 								Severity:    "HIGH",
 								CVSS:        7.5,
-								Description: fmt.Sprintf("Successfully uploaded a PHP file, but server did not execute it (Source code returned).\nUpload Endpoint: %s\nFile Location: %s", targetURL, checkURL),
+								Description: fmt.Sprintf("Successfully uploaded a PHP file, but server did not execute it (Source code returned).\nUpload Endpoint: %s\nFile Location: %s\n\nDORM cannot delete the file (it only prints a line of text). Remove it from the server.", targetURL, checkURL),
 								Solution:    "Implement strict file extension whitelisting.",
 								Reference:   "CWE-434: Unrestricted Upload of File with Dangerous Type",
 							}

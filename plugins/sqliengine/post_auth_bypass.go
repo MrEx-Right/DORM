@@ -34,6 +34,7 @@ func RunPostAuthBypass(rc *models.RunContext, client *http.Client, baseURL strin
 		"' OR '1'='1'/*", "admin'/*",
 	}
 
+	client = models.AsksOnlyClient(client) // wrong logins
 	return rc.First(len(loginPages), func(i int) *models.Vulnerability {
 		page := loginPages[i]
 		targetEndpoint := baseURL + page

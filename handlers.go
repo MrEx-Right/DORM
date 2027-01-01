@@ -214,6 +214,25 @@ func prescanURL(host string, port int, scheme string) string {
 	return scheme + "://" + hostport
 }
 
+// notOpened lists what the crawlers found on host but left alone.
+func notOpened(host string) (PluginTimeout, bool) {
+	t := PluginTimeout{Plugin: "Crawler", Target: host, Reason: "risky"}
+	sm := sitemapper.GetSiteMap(host)
+	if sm == nil {
+		return t, false
+	}
+	for _, e := range sm.Endpoints {
+		if e.NotOpened == "" || e.NotOpened == sitemapper.HeldClick {
+			continue
+		}
+		t.Held++
+		if what := e.Method + " " + sitemapper.ShortAddress(e.URL); len(t.Where) < maxHeldExamples && !slices.Contains(t.Where, what) {
+			t.Where = append(t.Where, what)
+		}
+	}
+	return t, t.Held > 0
+}
+
 func handleScan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -319,6 +338,9 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cveRadarEnabled := r.URL.Query().Get("cveRadar") == "true"
+
+	// Opt-in: checks that leave something behind on the target (Stored XSS).
+	writeTests := r.URL.Query().Get("writeTests") == "true"
 
 	// ==========================================
 	// 🛠️ MULTI-TARGET PARSING & SANITIZATION
@@ -443,6 +465,13 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		activeScanMu.Unlock()
 	}()
 
+	if onlyWrites(selectedPluginsStr) && !writeTests {
+		sendSSE(`{"Status": "ERROR", "Message": "The selected check writes to the target. Allow that with the switch on the New Scan page (API: writeTests=true), then scan again."}`)
+		sendSSE(`{"Status": "DONE"}`)
+		record.Status = "Failed"
+		return
+	}
+
 	if proxyEnabled {
 		if _, err := parseProxy(proxyUrl); err != nil {
 			msg, _ := json.Marshal("The scan did not start, because it would not go through your proxy: " + err.Error() + ". Correct it on the Proxy page, or switch the proxy off.")
@@ -497,7 +526,9 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 			domCh := make(chan domResult, 1)
 			if !skipDOMCrawl {
 				go func() {
-					result, err := dom.Crawl(prescanCtx, tURL, dom.FastDOMConfig())
+					cfg := dom.FastDOMConfig()
+					cfg.AllowWrites = writeTests
+					result, err := dom.Crawl(prescanCtx, tURL, cfg)
 					domCh <- domResult{result, err}
 				}()
 			}
@@ -614,6 +645,7 @@ WaitLoop:
 	engine.Route = scanRoute
 	engine.Policy = root
 	engine.Accounts = [2]string{authHeader, auth2}
+	engine.AllowWrites = writeTests
 	engine.Settings = DB.GetScanSettings()
 
 	// Every plugin in catalog order (catalog.go). Passive CVE is opt-in.
@@ -709,6 +741,12 @@ WaitLoop:
 	engine.OnTimeout = notChecked("TIMEOUT")
 	engine.OnUnanswered = notChecked("UNANSWERED")
 	engine.OnCrashed = notChecked("CRASHED")
+	engine.OnHeldBack = notChecked("HELD")
+	for _, host := range sanitizedTargets {
+		if t, ok := notOpened(host); ok {
+			engine.OnHeldBack(t)
+		}
+	}
 
 	engine.OnFind = func(v *models.Vulnerability) {
 		// 1. Send to Frontend via SSE
@@ -742,6 +780,7 @@ WaitLoop:
 	}
 
 	engine.Start()
+	engine.RestoreForms(sanitizedTargets)
 	// Nothing to scan, and the portless checks found nothing either: the
 	// scan failed, it did not come out clean.
 	if len(activeTargets) == 0 && len(engine.Results) == 0 && ctx.Err() == nil {

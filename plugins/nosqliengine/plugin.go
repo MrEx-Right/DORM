@@ -172,6 +172,7 @@ func (p *NoSQLPlugin) Run(rc *models.RunContext, target models.ScanTarget) *mode
 func runFormInjection(client *http.Client, baseURL string, target models.ScanTarget) *models.Vulnerability {
 	formEndpoints := []string{"/login", "/api/login", "/auth", "/signin"}
 	formParams := []string{"username", "user", "email", "password", "pass"}
+	client = models.AsksOnlyClient(client) // wrong logins
 
 	for _, ep := range formEndpoints {
 		targetURL := baseURL + ep

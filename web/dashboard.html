@@ -481,6 +481,8 @@
 
         .auth-label { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; color: var(--text-dim); margin: 12px 0 6px; }
         .auth-label:first-child { margin-top: 0; }
+        .writes-switch { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
+        .writes-tag { font-size: 10px; font-weight: 700; color: #FBBF24; border: 1px solid rgba(251,191,36,0.35); border-radius: 4px; padding: 1px 5px; margin-left: 4px; white-space: nowrap; }
         .auth-note { font-size: 11.5px; color: var(--text-tertiary); margin-top: 6px; }
 
         .auth-content input:focus {
@@ -2575,6 +2577,11 @@
                             <i class="fas fa-chevron-right" id="authArrow"></i>
                             <i class="fas fa-key" style="color: #FBBF24;"></i> Auth Options
                         </span>
+                        <label class="writes-switch" for="writeTestsToggle"
+                            title="On: the checks also test forms and requests that store or change something (Stored XSS, file upload, PUT, registrations, orders and payments). Test entries stay on the site, and a contact form may send e-mails. Off: only searches, logins and the like are tested, and the scan lists what it left out. The crawler itself never deletes, pays or logs out.">
+                            <input type="checkbox" id="writeTestsToggle" class="custom-checkbox">
+                            Allow checks that write to the target
+                        </label>
                     </div>
 
                     <div id="authContainer" class="auth-content">

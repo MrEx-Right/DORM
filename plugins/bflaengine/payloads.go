@@ -23,8 +23,9 @@ var AdminEndpointPatterns = []string{
 	"/internal/config", "/internal/management",
 }
 
-// DangerousMethods are the HTTP methods tested for method tampering.
-var DangerousMethods = []string{"PUT", "DELETE", "PATCH"}
+// DangerousMethods are the HTTP methods tested for method tampering, the one
+// that changes least first.
+var DangerousMethods = []string{"PATCH", "PUT"}
 
 // ObjectPatterns are object-ID URL templates tested for cross-tenant
 // access via method tampering ({ID} is replaced with a test ID).

@@ -12,6 +12,10 @@ type PluginDescriptor struct {
 	// gets the Settings page's heavy engine time limit.
 	Heavy bool `json:"heavy,omitempty"`
 
+	// Writes marks a check that leaves something behind on the target. It
+	// runs only when the user allows that for the scan (writeTests=true).
+	Writes bool `json:"writes,omitempty"`
+
 	// Pool marks an entry that stands for many engine jobs (Nuclei
 	// Templates: one job per template). The scan handler queues those
 	// jobs when the entry is selected; the entry's own plugin never runs.
