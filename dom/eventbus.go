@@ -2,6 +2,7 @@ package dom
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 )
@@ -22,6 +23,7 @@ const (
 	EventXHR       EventKind = "xhr"       // Fetch/XHR isteği yakalandı
 	EventSPARoute  EventKind = "spa_route" // SPA router route değişimi
 	EventFormFound EventKind = "form"      // Bir form bulundu
+	EventSkipped   EventKind = "skipped"   // Basılmadı, açılmadı ya da gönderilmedi
 	EventDone      EventKind = "done"      // Crawl tamamlandı
 	EventError     EventKind = "error"     // Hata oluştu
 )
@@ -46,8 +48,19 @@ func (e DOMEvent) ToJSON() string {
 // EventBus is a simple pub/sub bus for DOM crawl events.
 // Multiple subscribers (SSE connections) can listen concurrently.
 type EventBus struct {
-	mu          sync.RWMutex
+	mu          sync.Mutex
 	subscribers map[string]chan DOMEvent // key = subscriber ID
+	recent      []DOMEvent               // of the current scan, for a page that opens late
+}
+
+// maxRecentEvents is how many events a page that opens late gets.
+const maxRecentEvents = 1000
+
+// Reset forgets the events of the last scan.
+func (b *EventBus) Reset() {
+	b.mu.Lock()
+	b.recent = nil
+	b.mu.Unlock()
 }
 
 // globalBus is the singleton event bus for the running crawler.
@@ -61,13 +74,14 @@ func GetBus() *EventBus {
 }
 
 // Subscribe registers a new listener channel for the given ID.
-// Returns a channel that receives DOMEvents until Unsubscribe is called.
-func (b *EventBus) Subscribe(id string) <-chan DOMEvent {
+// Returns the scan's events so far and a channel that receives the next ones
+// until Unsubscribe is called.
+func (b *EventBus) Subscribe(id string) ([]DOMEvent, <-chan DOMEvent) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ch := make(chan DOMEvent, 64) // buffered to avoid blocking the crawler
 	b.subscribers[id] = ch
-	return ch
+	return slices.Clone(b.recent), ch
 }
 
 // Unsubscribe removes and closes the listener channel for the given ID.
@@ -83,8 +97,11 @@ func (b *EventBus) Unsubscribe(id string) {
 // Publish sends an event to all current subscribers (non-blocking).
 // If a subscriber's channel is full, the event is dropped for that subscriber.
 func (b *EventBus) Publish(ev DOMEvent) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.recent = append(b.recent, ev); len(b.recent) > maxRecentEvents {
+		b.recent = b.recent[len(b.recent)-maxRecentEvents:]
+	}
 	for _, ch := range b.subscribers {
 		select {
 		case ch <- ev:

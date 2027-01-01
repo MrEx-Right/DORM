@@ -46,13 +46,18 @@ func (r *DOMResult) addEndpoint(e sitemapper.Endpoint) {
 	r.mu.Unlock()
 }
 
-// addForm appends a form under the lock.
-func (r *DOMResult) addForm(f sitemapper.Form) {
+// addForm appends a form under the lock. false = this page's form is known.
+func (r *DOMResult) addForm(f sitemapper.Form) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, g := range r.Forms {
+		if g.PageURL == f.PageURL && g.Same(f) {
+			return false
+		}
+	}
 	r.Forms = append(r.Forms, f)
-	r.mu.Unlock()
+	return true
 }
-
 
 // addJSRoute records a client-side route discovered via pushState intercept.
 func (r *DOMResult) addJSRoute(route string) {
@@ -113,18 +118,11 @@ func (r *DOMResult) MergeInto(sm *sitemapper.SiteMap) {
 	// ── Forms ─────────────────────────────────────────────────────────
 	sm.Forms = append(sm.Forms, r.Forms...)
 
-	// ── Endpoints (dedup by Method+URL) ───────────────────────────────
+	// ── Endpoints (one per Method+URL, with the parameters of all) ─────
+	sm.Endpoints = sitemapper.MergeEndpoints(append(sm.Endpoints, r.Endpoints...))
 	existingEPs := make(map[string]bool, len(sm.Endpoints))
 	for _, e := range sm.Endpoints {
 		existingEPs[e.Method+"::"+e.URL] = true
-	}
-
-	for _, e := range r.Endpoints {
-		k := e.Method + "::" + e.URL
-		if !existingEPs[k] {
-			existingEPs[k] = true
-			sm.Endpoints = append(sm.Endpoints, e)
-		}
 	}
 
 	// ── XHR endpoints as GET endpoints ────────────────────────────────

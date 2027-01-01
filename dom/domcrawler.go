@@ -84,6 +84,8 @@ type DOMCrawler struct {
 	cfg     DOMConfig
 	session *Session
 	visited sync.Map // map[string]bool — visited URLs/routes
+
+	heldPresses sync.Map // harmful elements already pressed (pressHeld)
 	result  *DOMResult
 
 	scopeMu    sync.RWMutex
@@ -165,6 +167,13 @@ func Crawl(ctx context.Context, targetURL string, cfg DOMConfig) (*DOMResult, er
 		// Visited check (atomic LoadOrStore)
 		normalized := normalizeURL(item.rawURL)
 		if _, loaded := c.visited.LoadOrStore(normalized, true); loaded {
+			continue
+		}
+
+		// Opening a logout or delete link is enough to do it.
+		if sitemapper.RiskyLink(item.rawURL) {
+			c.result.addEndpoint(sitemapper.Endpoint{URL: item.rawURL, Method: "GET", Params: queryNames(item.rawURL), Source: "html_link", NotOpened: "link"})
+			c.emit(EventSkipped, item.rawURL, "", "", "not opened: the link may delete something or log out. The address is tested", item.depth)
 			continue
 		}
 
@@ -268,21 +277,9 @@ func (c *DOMCrawler) visitPage(ctx context.Context, rawURL string, depth int) ([
 				}
 			}
 			if c.isCapturableRequest(reqURL) {
-				// Parse payload parameters if it's a POST/PUT
-				var params []string
-				if req.Request.HasPostData {
-					// We just record that there's a payload. DORM's plugin engine
-					// will fuzz this endpoint heavily since it's an API.
-					params = append(params, "raw_payload")
-				}
-				
-				// Add as a full Endpoint so engine plugins get the CORRECT Method (not just GET)
-				c.result.addEndpoint(sitemapper.Endpoint{
-					URL:    reqURL,
-					Method: req.Request.Method,
-					Params: params,
-					Source: "dom_xhr",
-				})
+				// A full Endpoint, so engine plugins get the method and the
+				// parameters the page used.
+				c.result.addEndpoint(capturedEndpoint(req.Request))
 
 				// Emit for the live feed (label = Method, detail = network intercept)
 				c.emit(EventXHR, reqURL, "", req.Request.Method, fmt.Sprintf("network intercept (%s)", req.Request.Method), depth)
@@ -377,24 +374,52 @@ func (c *DOMCrawler) visitPage(ctx context.Context, rawURL string, depth int) ([
 		}
 	}
 
+	// A redirect or a script may have led to another site (a login provider, a
+	// payment page). It is not the target: nothing there is read or pressed.
+	if u, err := url.Parse(currentURL); err == nil && depth == 0 {
+		c.adoptRedirectHost(u.Hostname())
+	}
+	if !c.inScope(currentURL) {
+		c.emit(EventSkipped, currentURL, "", "", "another site, not crawled", depth)
+		return nil, nil
+	}
+
 	// ── Click Interactive Elements ───────────────────────────────────────────────
 	var clickDiscoveredLinks []string
+	afterClicks := ""
+	var guard *clickGuard
 	if c.cfg.ClickInteractiveElements {
-		clickDiscoveredLinks = c.clickAndCollect(tabCtx, currentURL)
+		guard = c.guardClicks(tabCtx)
+	}
+	if guard != nil {
+		var unknown int
+		clickDiscoveredLinks, unknown = c.clickAndCollect(tabCtx, currentURL)
+		// Buttons open dialogs with forms of their own.
+		if at, err := chromedp.Run(tabCtx, chromedp.Location()); err == nil && normalizeURL(at) == normalizeURL(currentURL) {
+			afterClicks, _ = chromedp.Run(tabCtx, chromedp.OuterHTML(chromedp.CSS("html")))
+		}
+		if unknown > 0 {
+			c.pressHeld(tabCtx, guard, currentURL)
+		}
 	}
 
 	// ── Parse DOM via existing sitemapper HTML parser ─────────────────────────
 	// Reuse the battle-tested sitemapper parseHTML logic by creating a temporary
 	// Crawler instance — this avoids duplicating HTML parsing logic.
 	var discoveredLinks []string
-	if outerHTML != "" {
+	for _, pageHTML := range []string{outerHTML, afterClicks} {
+		if pageHTML == "" {
+			continue
+		}
 		// Build a minimal sitemapper Crawler just for HTML parsing (no HTTP calls)
-		tmpCrawler := sitemapper.NewCrawlerForDOM(c.baseURL, outerHTML, currentURL)
+		tmpCrawler := sitemapper.NewCrawlerForDOM(c.baseURL, pageHTML, currentURL)
 		if tmpCrawler != nil {
 			links, forms, endpoints := tmpCrawler.ExtractAll()
-			discoveredLinks = links
+			discoveredLinks = append(discoveredLinks, links...)
 			for _, f := range forms {
-				c.result.addForm(f)
+				if !c.result.addForm(f) {
+					continue
+				}
 				c.emit(EventFormFound, f.Action, "", f.Method, "form discovered", depth)
 			}
 			for _, e := range endpoints {
@@ -421,7 +446,7 @@ func (c *DOMCrawler) visitPage(ctx context.Context, rawURL string, depth int) ([
 
 // clickAndCollect iterates through clickSelectors and clicks each matching
 // element, collecting any new URLs or route changes that result.
-func (c *DOMCrawler) clickAndCollect(tabCtx context.Context, pageURL string) []string {
+func (c *DOMCrawler) clickAndCollect(tabCtx context.Context, pageURL string) (links []string, unknown int) {
 	var discovered []string
 	clickCount := 0
 
@@ -432,53 +457,40 @@ func (c *DOMCrawler) clickAndCollect(tabCtx context.Context, pageURL string) []s
 
 		select {
 		case <-tabCtx.Done():
-			return discovered
+			return discovered, unknown
 		default:
 		}
 
-		// Find all matching elements
-		// The JS returns a JSON string like "[0,1,2]"
-		nodeIDsJSON, err := chromedp.Run(tabCtx,
-			chromedp.Evaluate[string](fmt.Sprintf(`
-				(function() {
-					var els = document.querySelectorAll(%q);
-					var results = [];
-					for (var i = 0; i < Math.min(els.length, 5); i++) {
-						results.push(i);
-					}
-					return JSON.stringify(results);
-				})()
-			`, selector)),
-		)
-		if err != nil || nodeIDsJSON == "" || nodeIDsJSON == "[]" {
-			continue
-		}
-
-		// Parse indices
-		var indices []int
-		if err := json.Unmarshal([]byte(nodeIDsJSON), &indices); err != nil {
-			continue
-		}
-
-		for _, idx := range indices {
-			if clickCount >= c.cfg.MaxClicksPerPage {
+		// The first eight harmless elements per selector. Harmful ones do not
+		// count: a page that starts with eight Delete buttons has others, too.
+		pressed := 0
+		for idx := range c.countElements(tabCtx, selector) {
+			if clickCount >= c.cfg.MaxClicksPerPage || pressed == 8 {
 				break
 			}
 
 			// Record URL before click
 			urlBefore, _ := chromedp.Run(tabCtx, chromedp.Location())
+			if !c.inScope(urlBefore) {
+				return deduplicateStrings(discovered), unknown // someone else's page: nothing is pressed here
+			}
 
-			// Click element by index
-			clickErr := chromedp.Do(tabCtx,
-				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
-					(function() {
-						var els = document.querySelectorAll(%q);
-						if (els[%d]) { els[%d].click(); return true; }
-						return false;
-					})()
-				`, selector, idx, idx)),
-			)
-			if clickErr != nil {
+			// Look before clicking: "Delete", "Log out" or "Pay" would do just
+			// that, with the scan's login.
+			raw, err := chromedp.Run(tabCtx, chromedp.Evaluate[string](fmt.Sprintf(describeElement, selector, idx)))
+			var el pressable
+			if err != nil || json.Unmarshal([]byte(raw), &el) != nil {
+				continue
+			}
+			if el.risky(func(u string) string { return c.resolveFrom(urlBefore, u) }) {
+				c.notPressed(el, selector, urlBefore)
+				if !el.known() && !el.logsOut() {
+					unknown++
+				}
+				continue
+			}
+			pressed++
+			if clickErr := chromedp.Do(tabCtx, chromedp.Evaluate[chromedp.Void](pressElement)); clickErr != nil {
 				continue
 			}
 
@@ -486,7 +498,7 @@ func (c *DOMCrawler) clickAndCollect(tabCtx context.Context, pageURL string) []s
 			select {
 			case <-time.After(500 * time.Millisecond):
 			case <-tabCtx.Done():
-				return discovered
+				return discovered, unknown
 			}
 
 			// Collect URL after click
@@ -524,7 +536,7 @@ func (c *DOMCrawler) clickAndCollect(tabCtx context.Context, pageURL string) []s
 		}
 	}
 
-	return deduplicateStrings(discovered)
+	return deduplicateStrings(discovered), unknown
 }
 
 // isCapturableRequest returns true if the URL is a dynamic endpoint we should 
@@ -644,4 +656,18 @@ func deduplicateStrings(in []string) []string {
 		}
 	}
 	return out
+}
+
+// jsonBody returns the body of a request the page sent when it is a JSON
+// object of a size worth replaying, else "".
+func jsonBody(entries []*network.PostDataEntry) string {
+	var b []byte
+	for _, e := range entries {
+		b = append(b, e.Bytes...)
+	}
+	var obj map[string]any
+	if len(b) > 16<<10 || json.Unmarshal(b, &obj) != nil {
+		return ""
+	}
+	return string(b)
 }

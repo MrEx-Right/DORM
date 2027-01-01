@@ -14,6 +14,7 @@ const domIconMap = {
     spa_route: { icon: 'fa-route',          cls: 'dom-icon-spa_route',label: 'SPA Route', color: '#A78BFA' },
     form:      { icon: 'fa-wpforms',        cls: 'dom-icon-form',     label: 'Form',      color: '#F87171' },
     error:     { icon: 'fa-exclamation-triangle', cls: 'dom-icon-error', label: 'Error', color: '#EF4444' },
+    skipped:   { icon: 'fa-hand',           cls: 'dom-icon-form',     label: 'Left alone', color: '#F59E0B' },
     done:      { icon: 'fa-check-circle',   cls: 'dom-icon-done',     label: 'Done',      color: '#10B981' },
 };
 
@@ -23,6 +24,7 @@ function initDOMCrawlerFeed() {
     domEventSource = new EventSource('/dom-events');
 
     domEventSource.onopen = () => {
+        clearDOMFeed(); // the server sends the scan's events from the start
         setDOMStatus('CONNECTED', '#10B981', 'rgba(16,185,129,0.15)', 'rgba(16,185,129,0.3)');
     };
 
@@ -64,7 +66,9 @@ function appendDOMEvent(ev) {
     setDOMStatus('CRAWLING', '#10B981', 'rgba(16,185,129,0.15)', 'rgba(16,185,129,0.3)');
 
     // Spider in the sidebar walks while events stream in
-    setDOMCrawling(ev.kind !== 'done');
+    const live = Date.now() - new Date(ev.timestamp) < 60000; // not one from before a refresh
+    setDOMCrawling(live && ev.kind !== 'done');
+    if (!live) setDOMStatus('IDLE', '#94A3B8', 'rgba(148,163,184,0.1)', 'rgba(148,163,184,0.2)');
 
     // Update counters
     domEventCount++;

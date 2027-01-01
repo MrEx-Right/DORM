@@ -39,6 +39,11 @@ type DOMConfig struct {
 	// to prevent infinite loops on deeply interactive UIs.
 	MaxClicksPerPage int
 
+	// AllowWrites is the user's permission for checks that write to the
+	// target: a click may then send what a page stores. What deletes, pays or
+	// logs out is not sent either way.
+	AllowWrites bool
+
 	// UserAgent overrides the scan's Traffic Morph persona. Leave it empty:
 	// a fixed string here makes the crawler stand out from the rest of the
 	// scan traffic.

@@ -66,8 +66,12 @@ func handleDOMEvents(w http.ResponseWriter, r *http.Request) {
 
 	// Register this connection as a subscriber on the DOM event bus
 	subID := fmt.Sprintf("sse-%p", r)
-	events := dom.GetBus().Subscribe(subID)
+	recent, events := dom.GetBus().Subscribe(subID)
 	defer dom.GetBus().Unsubscribe(subID)
+	for _, ev := range recent {
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", ev.ToJSON())
+	}
+	flusher.Flush()
 
 	// Send a heartbeat comment every 15s to keep the connection alive
 	ticker := time.NewTicker(15 * time.Second)
@@ -302,6 +306,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 			loginHosts = append(loginHosts, h)
 		}
 	}
+	dom.GetBus().Reset() // the DOM Crawler page shows one scan at a time
 	scanRoute, endScan := SetActiveClient(authHeader, auth2, loginHosts, proxyEnabled, proxyUrl, root)
 	defer endScan()
 
