@@ -147,6 +147,39 @@ func IsUnqueued(req *http.Request) bool {
 	return v
 }
 
+type asksOnlyKey struct{}
+
+// AsksOnly marks a request that only asks the site for something although its
+// address looks like one that stores what it gets: a wrong login sent to a
+// page that also registers users, a GraphQL query. The scan route lets it
+// through without the permission to write.
+func AsksOnly(req *http.Request) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), asksOnlyKey{}, true))
+}
+
+// IsAsksOnly reports whether AsksOnly marked req.
+func IsAsksOnly(req *http.Request) bool {
+	v, _ := req.Context().Value(asksOnlyKey{}).(bool)
+	return v
+}
+
+// AsksOnlyClient returns a copy of c whose requests are all marked AsksOnly.
+func AsksOnlyClient(c *http.Client) *http.Client {
+	a := *c
+	rt := c.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	a.Transport = asksOnlyTransport{rt}
+	return &a
+}
+
+type asksOnlyTransport struct{ rt http.RoundTripper }
+
+func (t asksOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.rt.RoundTrip(AsksOnly(req))
+}
+
 // RequestClock is a scan request's timeout clock (NewScanClient). The scan
 // route pauses it while it waits the WAF Bypass delay or for a free slot.
 type RequestClock struct {

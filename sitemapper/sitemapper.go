@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -98,6 +99,7 @@ func Run(ctx context.Context, targetURL string, cfg Config, scanID string) (*Sit
 
 	// ── PHASE 3: HTTP Crawl ───────────────────────────────────────────
 	crawler := NewCrawler(base, cfg, client, sm)
+	crawler.ctx = ctx
 
 	// Seed with sitemap URLs so crawler visits them too (scope-checked by
 	// the crawler once it knows where the site root redirects).
@@ -128,8 +130,10 @@ func Run(ctx context.Context, targetURL string, cfg Config, scanID string) (*Sit
 		var jsMu sync.Mutex
 		var jsWg sync.WaitGroup
 		sem := make(chan struct{}, cfg.Concurrency)
+		var jsPaths []jsPath
+		seenJS := map[string]bool{}
 
-		for i := 0; i < limit; i++ {
+		for i := 0; i < limit && ctx.Err() == nil; i++ {
 			jsWg.Add(1)
 			sem <- struct{}{}
 			go func(jsURL string) {
@@ -140,17 +144,13 @@ func Run(ctx context.Context, targetURL string, cfg Config, scanID string) (*Sit
 				jsMu.Lock()
 				sm.JSFiles = append(sm.JSFiles, jsFile)
 
-				// Convert JS-extracted paths to endpoints
 				for _, path := range jsFile.Paths {
-					epURL := fmt.Sprintf("%s://%s%s", base.Scheme, base.Host, path)
-					sm.Endpoints = append(sm.Endpoints, Endpoint{
-						URL:    epURL,
-						Method: "GET",
-						Params: []string{},
-						Source: "js_extract",
-					})
+					if origin := jsOrigin(jsURL, base); !seenJS[origin+path] {
+						seenJS[origin+path] = true
+						jsPaths = append(jsPaths, jsPath{origin, path})
+					}
 				}
-				
+
 				// Live Stats Update
 				sm.Stats.TotalJSFiles = len(sm.JSFiles)
 				sm.Stats.TotalEndpoints = len(sm.Endpoints)
@@ -160,10 +160,11 @@ func Run(ctx context.Context, targetURL string, cfg Config, scanID string) (*Sit
 			}(jsURLs[i])
 		}
 		jsWg.Wait()
+		sm.Endpoints = append(sm.Endpoints, liveJSPaths(ctx, client, jsPaths, cfg.Concurrency)...)
 	}
 
 	// ── PHASE 6: Deduplicate endpoints ───────────────────────────────
-	sm.Endpoints = deduplicateEndpoints(sm.Endpoints)
+	sm.Endpoints = MergeEndpoints(sm.Endpoints)
 
 	// ── PHASE 7: Final DB Sync ──────────────────────────────────
 	StoreSiteMap(sm)
@@ -182,17 +183,33 @@ func QuickWithContext(ctx context.Context, targetURL, scanID string) (*SiteMap, 
 	return Run(ctx, targetURL, QuickConfig(), scanID)
 }
 
-// deduplicateEndpoints removes duplicate endpoints based on URL+Method.
-func deduplicateEndpoints(eps []Endpoint) []Endpoint {
-	seen := make(map[string]bool)
+// MergeEndpoints makes one endpoint of all with the same method and address.
+// It has the parameters of each: two forms that are sent to one address have
+// different fields, and keeping the first form only left the second untested.
+func MergeEndpoints(eps []Endpoint) []Endpoint {
+	at := make(map[string]int, len(eps))
 	var out []Endpoint
 	for _, e := range eps {
 		key := e.Method + "::" + e.URL
-		if !seen[key] {
-			seen[key] = true
+		i, known := at[key]
+		if !known {
+			at[key] = len(out)
+			e.Params = slices.Clone(e.Params)
 			out = append(out, e)
+			continue
+		}
+		o := &out[i]
+		for _, p := range e.Params {
+			if !slices.Contains(o.Params, p) {
+				o.Params = append(o.Params, p)
+			}
+		}
+		if o.Body == "" {
+			o.Body = e.Body
+		}
+		if o.NotOpened == "" {
+			o.NotOpened = e.NotOpened
 		}
 	}
 	return out
 }
-

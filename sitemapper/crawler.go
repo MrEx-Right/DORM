@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +50,7 @@ type Crawler struct {
 	seeds      []string        // extra start URLs (sitemap.xml), crawled at depth 1
 	scopeMu    sync.RWMutex
 	extraHosts map[string]bool // hosts the site root redirected to (see adoptRedirectHost)
+	ctx        context.Context // ends the crawl (nil = never)
 }
 
 // Seed queues an extra URL (e.g. from sitemap.xml) to crawl after the start
@@ -183,6 +186,10 @@ func (c *Crawler) Run() (jsURLs []string) {
 			continue
 		}
 
+		if c.ctx != nil && c.ctx.Err() != nil {
+			break
+		}
+
 		// Seeds are queued without a scope check: do it here.
 		if !c.inScope(item.u) {
 			continue
@@ -190,6 +197,15 @@ func (c *Crawler) Run() (jsURLs []string) {
 
 		// Skip already visited (atomic compare-and-store)
 		if _, loaded := c.visited.LoadOrStore(item.u, true); loaded {
+			continue
+		}
+
+		// Opening a logout or delete link is enough to do it, with the scan's
+		// login. The address goes into the map unopened.
+		if RiskyLink(item.u) {
+			mu.Lock()
+			c.sm.Endpoints = append(c.sm.Endpoints, leftAlone(item.u, "link"))
+			mu.Unlock()
 			continue
 		}
 
@@ -281,6 +297,42 @@ func (c *Crawler) fetchAndParse(rawURL string, depth int) *crawlResult {
 	return result
 }
 
+// leftAlone is the endpoint of a link or button that the crawler does not
+// open, because its text or address says that it deletes, pays or logs out.
+func leftAlone(u, text string) Endpoint {
+	ep := Endpoint{URL: u, Method: "GET", Params: []string{}, Source: "html_link", NotOpened: text}
+	if p, err := url.Parse(u); err == nil {
+		ep.Params = append(ep.Params, slices.Sorted(maps.Keys(p.Query()))...)
+	}
+	return ep
+}
+
+// elementText is what a visitor reads on an element, or hears about it.
+func elementText(n *html.Node) string {
+	var sb strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			sb.WriteString(n.Data + " ")
+		}
+		for c := n.FirstChild; c != nil && sb.Len() < 200; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	if text := strings.Join(strings.Fields(sb.String()), " "); text != "" {
+		return text
+	}
+	for _, key := range []string{"aria-label", "title"} {
+		for _, a := range n.Attr {
+			if a.Key == key && strings.TrimSpace(a.Val) != "" {
+				return strings.TrimSpace(a.Val)
+			}
+		}
+	}
+	return ""
+}
+
 // parseHTML walks the HTML DOM to extract links, forms, JS files, and inline JS paths.
 func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 	result := &crawlResult{}
@@ -326,6 +378,10 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 							if !c.inScope(abs) {
 								continue
 							}
+							if text := elementText(n); RiskyLinkText(text) {
+								result.endpoints = append(result.endpoints, leftAlone(abs, text))
+								continue
+							}
 							result.links = append(result.links, abs)
 							page.Links = append(page.Links, abs)
 							// Register as GET endpoint if it has query params
@@ -368,6 +424,8 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 						if f.Method == "" {
 							f.Method = "GET"
 						}
+					case "enctype":
+						f.Enctype = strings.ToLower(strings.TrimSpace(attr.Val))
 					}
 				}
 				// A form that submits to another host (payment provider,
@@ -391,10 +449,39 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 							fi.Type = attr.Val
 						case "required":
 							fi.Required = true
+						case "checked":
+							fi.Checked = true
+						case "disabled":
+							fi.Disabled = true
+						case "value":
+							fi.Value = attr.Val
 						}
 					}
-					if fi.Type == "" {
+					switch n.Data {
+					case "select":
+						fi.Type = "select"
+						fi.Value, fi.Selected = selectedOptions(n)
+					case "textarea":
+						fi.Type, fi.Value = "textarea", nodeText(n)
+					case "button":
+						if fi.Type == "" {
+							fi.Type = "submit"
+						}
+					}
+					if fi.Type = strings.ToLower(fi.Type); fi.Type == "" {
 						fi.Type = "text"
+					}
+					if fi.Type == "submit" || fi.Type == "image" {
+						b := FormSubmit{Name: fi.Name, Value: fi.Value, Label: fi.Value + " " + nodeText(n)}
+						for _, attr := range n.Attr {
+							switch attr.Key {
+							case "formaction":
+								b.Action = attr.Val
+							case "title", "alt", "aria-label":
+								b.Label += " " + attr.Val
+							}
+						}
+						currentForm.Submits = append(currentForm.Submits, b)
 					}
 					if fi.Name != "" {
 						currentForm.Inputs = append(currentForm.Inputs, fi)
@@ -450,6 +537,10 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 				if (attr.Key == "data-href" || attr.Key == "data-url") && attr.Val != "" {
 					if abs := c.resolveAgainst(currentURL, attr.Val); abs != "" && c.inScope(abs) && !seenLinks[abs] {
 						seenLinks[abs] = true
+						if text := elementText(n); len(words(text)) <= 6 && RiskyText(text) {
+							result.endpoints = append(result.endpoints, leftAlone(abs, text))
+							continue
+						}
 						result.links = append(result.links, abs)
 					}
 				}
@@ -458,6 +549,11 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			walk(child)
+		}
+		// Fields after </form> are not the form's. A form without any is left
+		// open: the parser empties <table><form><tr>, and its fields follow.
+		if n.Type == html.ElementNode && n.Data == "form" && currentForm != nil && len(currentForm.Inputs) > 0 {
+			currentForm = nil
 		}
 	}
 
@@ -483,6 +579,69 @@ func (c *Crawler) parseHTML(body, currentURL string, page *Page) *crawlResult {
 	}
 
 	return result
+}
+
+// nodeText returns the text inside n.
+func nodeText(n *html.Node) string {
+	var sb strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.TextNode {
+			sb.WriteString(c.Data)
+		} else {
+			sb.WriteString(nodeText(c))
+		}
+	}
+	return sb.String()
+}
+
+// selectedOptions returns what a <select> submits when left alone, and the
+// value to fill in: the selected one, or the first that is not empty, since
+// "-- please choose --" is what a form rejects.
+func selectedOptions(sel *html.Node) (value string, selected []string) {
+	first, top, options := "", "", 0
+	multiple := slices.ContainsFunc(sel.Attr, func(a html.Attribute) bool { return a.Key == "multiple" })
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "option" {
+			val, hasValue, isSelected := "", false, false
+			for _, a := range n.Attr {
+				switch a.Key {
+				case "value":
+					val, hasValue = a.Val, true
+				case "selected":
+					isSelected = true
+				}
+			}
+			if !hasValue {
+				val = strings.TrimSpace(nodeText(n))
+			}
+			if options++; options == 1 {
+				top = val
+			}
+			if first == "" {
+				first = val
+			}
+			if isSelected {
+				if !multiple { // the last one counts
+					selected = nil
+				}
+				selected = append(selected, val)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(sel)
+	if len(selected) == 0 && !multiple && options > 0 {
+		selected = []string{top}
+	}
+	for _, s := range selected {
+		if s != "" {
+			return s, selected
+		}
+	}
+	return first, selected
 }
 
 // resolveURL resolves a potentially relative URL against the base URL.

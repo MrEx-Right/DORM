@@ -187,9 +187,11 @@ function renderSitemapView(data) {
             const params = (ep.params || []).length > 0
                 ? `<span style="color:var(--accent); font-size:10px; margin-left:6px;">[${escapeHtml(ep.params.join(', '))}]</span>` : '';
             const srcBadge = ep.source ? `<span style="font-size:9px; color:var(--text-dim); margin-left:4px;">${escapeHtml(ep.source)}</span>` : '';
+            const left = ep.not_opened
+                ? `<span style="font-size:10px; color:#F59E0B; display:block; margin-top:2px;" title="It may delete, pay, log out or store something, so the crawler did not open it">not opened: ${escapeHtml(ep.not_opened)}</span>` : '';
             epsHTML += `<div class="sm-page-item">
                 <span class="sm-method ${mCls}">${escapeHtml(ep.method || 'GET')}</span>
-                <div class="sm-page-url">${escapeHtml(ep.url)}${params}${srcBadge}</div>
+                <div class="sm-page-url">${escapeHtml(ep.url)}${params}${srcBadge}${left}</div>
             </div>`;
         });
     }
