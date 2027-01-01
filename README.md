@@ -6,7 +6,7 @@
   <a href="https://github.com/MrEx-Right/DORM/releases/latest"><img src="https://img.shields.io/github/v/release/MrEx-Right/DORM?style=for-the-badge&labelColor=0A0C10&color=4ADE80&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Go-1.21+-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=0A0C10" alt="Go 1.21+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-3B82F6?style=for-the-badge&labelColor=0A0C10" alt="License: AGPL-3.0"></a>
-  <img src="https://img.shields.io/badge/Plugins-103-F97316?style=for-the-badge&labelColor=0A0C10" alt="103 plugins">
+  <img src="https://img.shields.io/badge/Plugins-105-F97316?style=for-the-badge&labelColor=0A0C10" alt="105 plugins">
   <img src="https://img.shields.io/badge/CVE%20Records-280K+-EF4444?style=for-the-badge&labelColor=0A0C10" alt="280K+ CVE records">
 </p>
 
@@ -36,7 +36,7 @@ Unlike traditional scanners, DORM features a hybrid engine that utilizes a **Nat
 
 <table align="center">
   <tr>
-    <td align="center"><h3>103</h3>attack &amp; recon plugins</td>
+    <td align="center"><h3>105</h3>attack &amp; recon plugins</td>
     <td align="center"><h3>280K+</h3>offline CVE records</td>
   </tr>
 </table>
@@ -59,6 +59,7 @@ Unlike traditional scanners, DORM features a hybrid engine that utilizes a **Nat
 
 ### 🔥 Core Engine
 - **High Concurrency:** Orchestrates non-blocking scans across multiple targets and IP ranges simultaneously using Go routines.
+- **Scans Survive a Refresh:** Press F5 or open a second tab: the running scan is there with its findings and its STOP button.
 - **Live Traffic:** The Proxy page shows the HTTP requests DORM sends and their answers while the scan runs, HTTPS included, with the plugin that sent each one. Raw TCP and TLS checks are shown as a conversation. Also available as JSON (`/api/traffic`).
 - **Native Proxy Analyzer:** Built-in HTTP DAST proxy (port 8081) for real-time passive traffic inspection and vulnerability detection.
 - **Smart Port Risk Analysis:** Performs deep service classification and framework fingerprinting on alternative ports to identify live dev servers.
@@ -77,9 +78,9 @@ Unlike traditional scanners, DORM features a hybrid engine that utilizes a **Nat
 
 ### 🛡️ Comprehensive Attack Modules
 DORM comes equipped with highly advanced, multi-phase plugins:
-- **Injection Pipelines:** Omni-SQLi (6-phase), Blind RCE "Phantom Strike" (dynamic WAF bypass), XXE "XML Devil", Next-Gen SSRF (Cloud metadata & DNS rebinding), SSTI, and CRLF.
-- **Authentication & Logic:** "Hydra Elite" Brute Force Engine, JWT "Key Breaker" (Algorithm Confusion), Advanced IDOR (Dual-Profile Authorization Matrix), GraphQL Introspection.
-- **Cloud & DevOps:** Service exposure detection for MongoDB Wire, Tomcat "Catalina Exploiter" (In-Memory WAR Deployment), Docker API, Kubernetes, Redis, and a Multi-Cloud Storage probe (S3, GCS, Azure Blob, DigitalOcean Spaces, Cloudflare R2) with active anonymous LIST/write verification.
+- **Injection Pipelines:** Omni-SQLi (6-phase, with the site's own POST forms and JSON requests), Stored XSS "Form Tracer" (writes to the target, so it is off until you allow it), Blind RCE "Phantom Strike" (dynamic WAF bypass), XXE "XML Devil", Next-Gen SSRF (Cloud metadata & DNS rebinding), SSTI, and CRLF.
+- **Authentication & Logic:** "Hydra Elite" Brute Force Engine, JWT "Key Breaker" (Algorithm Confusion), Advanced IDOR (Dual-Profile Authorization Matrix), GraphQL Security (schema, batching, CSRF), WebSocket Hijacking.
+- **Cloud & DevOps:** Supabase & Firebase exposure (finds the project in the site's JavaScript and checks which tables anyone can read), service exposure detection for MongoDB Wire, Tomcat "Catalina Exploiter" (In-Memory WAR Deployment), Docker API, Kubernetes, Redis, and a Multi-Cloud Storage probe (S3, GCS, Azure Blob, DigitalOcean Spaces, Cloudflare R2) with active anonymous LIST/write verification.
 - **AI & LLM Infrastructure:** Dedicated AI/LLM Prompt Injection Scanner plus unauthorized-access detection for exposed AI/vector-DB services — ChromaDB, Qdrant, Milvus, and Ollama.
 - **Recon & Secrets:** Webpack Source Map & Secret Harvester (regex + Shannon-entropy scanning of JS bundles and recovered source maps for leaked API keys/tokens), Web Cache Deception, Web Cache Poisoning, 403/401 Authorization Bypass, and HTTP Request Smuggling.
 
@@ -161,18 +162,18 @@ Setup, API and design: **[SERVER_MODE.md](SERVER_MODE.md)**.
 ## ⚔️ Plugin Arsenal
 
 <details>
-<summary><b>Show all 103 plugins by category</b></summary>
+<summary><b>Show all 105 plugins by category</b></summary>
 <br>
 
 | Category | Plugins |
 | :-- | :-- |
-| 💉 **Injection & RCE** | SQL Injection (Omni-SQLi v5) · NoSQL Injection (Mongo Mayhem v2) · Blind Command Injection (Phantom Strike v3) · SSTI (Template Terminator v3) · XXE Injection (XML Devil v2) · SSRF Omni-Hunter v2 · CRLF Injection · Host Header Injection · LFI · Directory Traversal · Nginx Alias Traversal · Node.js Prototype Pollution · Unrestricted File Upload (RCE) · Java Deserialization Risk · Apache Struts RCE |
+| 💉 **Injection & RCE** | SQL Injection (Omni-SQLi v5) · Stored XSS (Form Tracer) · NoSQL Injection (Mongo Mayhem v2) · Blind Command Injection (Phantom Strike v3) · SSTI (Template Terminator v3) · XXE Injection (XML Devil v2) · SSRF Omni-Hunter v2 · CRLF Injection · Host Header Injection · LFI · Directory Traversal · Nginx Alias Traversal · Node.js Prototype Pollution · Unrestricted File Upload (RCE) · Insecure Deserialization (Java / PHP / .NET / Python / Ruby) · Apache Struts RCE |
 | 🕸️ **Client-Side & Web Logic** | XSS (Next-Gen — Reflected & DOM) · DOM XSS & SPA Scanner (Chrome) · Open Redirect · Clickjacking Check · CORS Misconfiguration · WebSocket Hijacking · HTTP Request Smuggling · Web Cache Poisoning · Web Cache Deception · Race Condition |
 | 🔑 **Auth & Access Control** | IDOR (Auth Matrix & GraphQL) · BFLA/BOLA · JWT Security Scanner (Key Breaker v3) · Mini-Hydra (SSH/FTP/Telnet/HTTP) · 403/401 Authorization Bypass · Admin Panel Bypass · Admin Panel Finder · IP Spoof — Rate-Limit & WAF Bypass · Cookie Security · GitLab User Enum · WordPress User Disclosure |
-| ☁️ **Cloud, DevOps & Services** | Multi-Cloud Storage Exposure · S3 Bucket Detection · Docker API · Docker Registry · Kubernetes Kubelet API · Terraform State · Jenkins Script Console · Tomcat Manager (Catalina Exploiter v3) · Spring Boot Actuator · Redis · MongoDB (Wire Inspector v2) · Memcached · Elasticsearch · Prometheus · Apache Server Status · Anonymous FTP · SMTP Open Relay · WebDAV Methods · ColdFusion |
+| ☁️ **Cloud, DevOps & Services** | Supabase & Firebase Exposure · Multi-Cloud Storage Exposure · S3 Bucket Detection · Docker API · Docker Registry · Kubernetes Kubelet API · Terraform State · Jenkins Script Console · Tomcat Manager (Catalina Exploiter v3) · Spring Boot Actuator · Redis · MongoDB (Wire Inspector v2) · Memcached · Elasticsearch · Prometheus · Apache Server Status · Anonymous FTP · SMTP Open Relay · WebDAV Methods · ColdFusion |
 | 🤖 **AI & LLM** | AI/LLM Prompt Injection · AI/Vector Database Access · MCP Server Exposure · AI Dependency Hallucination (Slopsquatting) |
 | 🧩 **Framework Misconfig** | Next.js · NestJS · Express/Node.js · FastAPI · Django · Ruby on Rails · Laravel Debug / Ignition · Laravel .env · Symfony · CodeIgniter · ASP.NET Core · ASP.NET ViewState · PHP Info · WordPress Enumeration & CVE Radar |
-| 🔍 **Recon, Secrets & Disclosure** | Webpack Source Map & Secret Harvester · API Key in JS · ENV File · Config.json · Editor/Config Files · Sensitive Backup Files · Git Configuration · DS_Store · Email Disclosure · Open Directory Listing · Shadow API Discovery · Swagger UI · GraphQL Schema · Security.txt · Subdomain Takeover ([SubReaper](https://github.com/MrEx-Right/SubReaper) engine) · DORM-BUSTER · CMS & Technology Analysis · WAF Detection |
+| 🔍 **Recon, Secrets & Disclosure** | Webpack Source Map & Secret Harvester · API Key in JS · ENV File · Config.json · Editor/Config Files · Sensitive Backup Files · Git Configuration · DS_Store · Email Disclosure · Open Directory Listing · Shadow API Discovery · Swagger UI · GraphQL Security (Schema / Batching / CSRF) · Security.txt · Subdomain Takeover ([SubReaper](https://github.com/MrEx-Right/SubReaper) engine) · DORM-BUSTER · CMS & Technology Analysis · WAF Detection |
 | 🌐 **Network & Transport** | Open Port Detection · Unnecessary Port Warning · Service & Version Detection · Service Banner Info · SSL Certificate Check · Weak SSL/TLS Protocols · HSTS · Security Headers · Dangerous HTTP Methods · HTTP TRACE Method |
 | 📚 **CVE Intelligence** | Offline CVE Radar (Precision Mode) · Exploit-DB Scanner |
 

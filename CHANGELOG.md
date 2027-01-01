@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.3.0] - 2027-01-01
+### 🔥 Supabase & Firebase: Is the Database Open to Everyone?; Stored XSS; SQL Injection in POST Forms; Scans That Survive a Refresh
+
+DORM now finds the Supabase or Firebase project behind a site and checks what a stranger can read from it. The second new plugin looks for stored XSS, and only when you allow it to write to the target. SQL injection now reaches forms and JSON requests, and four older checks no longer report a hint as a hole. Refreshing the page no longer loses the scan, and the permission to write now holds for every check.
+
+---
+
+#### 🔥 New: Supabase & Firebase Exposure (`plugins/baas.go`, `plugins/sitejs.go`)
+- Sites built on Supabase or Firebase ship the address and public key of their database in their JavaScript. That is by design; what guards the data is the access rules, and those are easily forgotten. The plugin finds the project in the site's scripts, lazily loaded ones included, and asks with that key what everyone may read.
+- **Supabase:** tables, storage buckets, open registration, and a secret `service_role` key in the page, which passes every rule. Table names come from the API, from the site's code, from the names the API suggests and from a short list.
+- **Firebase:** Realtime Database, Firestore and Cloud Storage.
+- The severity follows the data: CRITICAL for passwords, tokens and a working secret key, HIGH for personal data of more than one person, LOW for anything else, as a public list of posts is often meant to be public.
+- It only reads, two rows per table, and the report names columns and never values.
+
+#### 💉 New: Stored XSS, Off Until You Allow It (`plugins/xssengine/stored.go`, `sitemapper/formsession.go`)
+- It sends the forms of the site with a marked, harmless text and then looks for the marker on every page, in a new session. A marker that arrives as an HTML element is a finding; the page that shows a message to its sender once is not.
+- The finding names the form, the page it shows on and who sees it: every visitor, a second account, or the sender alone.
+- **It writes to the target.** The switch "Allow checks that write to the target" on the New Scan page is off by default (API: `writeTests=true`). A scan of this plugin alone stops with a message without it.
+- Test entries can stay on the site. The finding lists the forms and the marker to search for. A profile or settings form gets its old text, choices and checkboxes back.
+- Other checks of the same scan also fill in such forms. Where one replaces the marker before it was read, the marker is sent again.
+- Forms that log in, delete, pay or unsubscribe are never sent, going by their address, hidden values and the text on their buttons.
+
+#### 💉 SQL Injection Reaches POST Forms and JSON (`plugins/sqliengine/post_forms.go`)
+- **Root cause:** the engine listed the forms the crawler had found and then skipped every one sent by POST.
+- Each form is now sent complete, with a fresh CSRF token and plausible values, one field changed at a time. JSON requests that a page sends in the browser are tested the same way, nested values included.
+- Without the permission to write, only forms and requests that ask for something are tested: searches, filters, logins, status checks. A contact form would send some thirty messages.
+- With the permission, requests that order or pay are tested too, with two payloads per field and without the time-based test. Requests that delete are never sent.
+- Two forms with the same address, as on sites where `index.php` serves everything, are both tested. The second one used to be taken for the first.
+- The payloads cannot reach other rows: no `OR`, no comments, no stacked statements. Error-based hits are repeated, time-based ones must follow the number of seconds in the payload.
+- PHP's `SQLSTATE[...]` errors are recognized, and no longer called DB2.
+
+#### 🔌 WebSocket Hijacking Needs Proof (`plugins/websocket.go`)
+- **Root cause:** any WebSocket at one of a few fixed addresses that accepted a foreign origin was a HIGH, a public price ticker as well.
+- It is a HIGH now only when a connection from a foreign site gets in with the session cookie and is refused without it. This needs a cookie under Auth Options. Everything else is an INFO.
+- The addresses are read from the site's scripts, and the handshake is checked.
+
+#### 🕸️ GraphQL: More Than Introspection (`plugins/graphql.go`)
+- **Root cause:** one address was tried, and a page that merely contained `__schema`, an error message for example, was a finding.
+- It now tries ten addresses and those from the crawl, and asks the server a question only GraphQL answers.
+- New checks: mutations another site can send (CSRF), field names in error messages when introspection is off, many operations in one request, and queries nested without a limit. None of them changes data or puts load on the server.
+- **Changed:** the plugin is called "GraphQL Security (Schema / Batching / CSRF)"; its ID is still `graphql`.
+
+#### 🧬 Prototype Pollution: an Echo Is No Proof (`plugins/prototypepollution.go`)
+- **Root cause:** a server that wrote the request back was a finding.
+- The property now has to turn up in the answer to a later request that did not contain it, or outside of `__proto__` while the same property under another name does not.
+- With the permission to write, it also finds servers whose answers show nothing, by changing a harmless setting of Express or its CORS library and setting it back.
+
+#### 📦 Deserialization: Five Languages and a Test (`plugins/deserialization.go`, replaces `plugins/javadeserialization.go`)
+- **Root cause:** the check read the cookies of the home page and knew Java only.
+- It recognizes objects of Java, PHP, .NET, Python and Ruby in cookies, hidden fields and links, in Base64, hex or gzip too, and passes over signed ones.
+- It sends the object back cut short, which runs nothing. A deserializer error makes it a HIGH; an object alone is a MEDIUM.
+- **Changed:** the plugin is called "Insecure Deserialization (Java / PHP / .NET / Python / Ruby)"; its ID is still `java-deserialization`.
+
+#### 🔄 A Refresh No Longer Loses the Scan (`livescan.go`, `web/js/scanner.js`, `web/js/init.js`)
+- **Root cause:** the scan's results went to the one page that had started it. After F5 the page was empty and showed START, while the scan went on with no way to stop it.
+- The scan now belongs to DORM and not to the page. After a refresh, or in a second tab, the page shows the running scan with its findings, notices, timer and STOP button. Scans with your own templates work the same way, and so does server mode.
+- Targets, plugins and the other settings are kept over a refresh, and so is the last finished scan. Logins under Auth Options are not: they never leave the page's memory, and the page says so.
+- **Changed:** starting a scan while another one runs stops the first one properly and saves what it found.
+
+#### 🔒 The Permission to Write Now Holds for Every Check (`client.go`, `sitemapper/risk.go`)
+- **Root cause:** only the Stored XSS check asked for it. Others sent PUT, DELETE and POST to whatever the crawler had found, without it.
+- The rule now sits where every request passes. Without the permission, a request that may store or change something does not leave DORM; searches, filters and logins are tested as before.
+- **Changed:** file upload, PUT, race conditions and POST requests that store something are tested only with "Allow checks that write to the target". The scan lists what each check left out.
+- Even with the permission, nothing is sent as POST, PUT or DELETE to an address that the crawl found to delete something, and a scan with a login does not log itself out. In links that delete, SQL injection is tested without `OR`, which could reach every row.
+- At the end of a scan with the permission, settings forms are put back to what they showed before.
+
+#### 🩹 The Crawlers Pressed "Delete" (`dom/clicks.go`, `dom/domcrawler.go`, `sitemapper/crawler.go`)
+- **Root cause:** the DOM crawler clicked the first buttons of every page, whatever they did, and both crawlers opened links that delete or log out. In a scan with a login that could delete something in the account.
+- Buttons and links that delete, pay or order are now recognized by their text, attributes, icon and address. Their addresses still go to the site map and to the checks.
+- Where only a script knows the address, the button is pressed while the browser holds back every request: DORM learns the address and the site receives nothing. Logout buttons are never pressed.
+- Pages of other sites that the crawler ends up on are no longer read or clicked.
+
+#### 🩹 A Crash Looked Like a Clean Result (`engine.go`, `models/parallel.go`)
+- **Root cause:** when a check ended in an error inside DORM, the scan went on and showed nothing, as if the target were safe.
+- The scan now lists the check as crashed and not checked. The crash in Prototype Pollution that brought this up is fixed.
+
+#### 🩹 Scans Could Leave Without the Proxy (`client.go`)
+- **Root cause:** an upstream proxy written without `http://` could not be read, and the scan then went out directly, from your own address.
+- `127.0.0.1:8082` now works as written. With an empty or wrong address the scan does not start and says why. It never falls back to a direct connection.
+
+#### 🩹 Smaller Fixes
+- **Addresses in JavaScript** (`sitemapper/jscrawler.go`): a filter meant for a bare `/` dropped every path that starts with one, which is all of them. Paths are found again, and those that do not exist are left out.
+- **Results of the last scan** (`livescan.go`): a new scan of the same target could use the pages and findings remembered from the one before. Every scan now starts empty.
+- **Starting DORM twice** (`main.go`): the second start marked the running scan as interrupted, and its findings were lost. It now opens the running dashboard and exits.
+
+#### 🩹 Form Fields Went Missing (`sitemapper/crawler.go`)
+- Drop-down lists, text areas and default values are now read, and fields that follow a form are no longer counted as part of it.
+
+---
+
 ## [v2.2.0] - 2026-12-31
 ### 💀 Subdomain Takeover on the SubReaper Engine; the Proxy Page Shows the Scan's Traffic; One Request Limit per Target; Fewer False Findings
 
