@@ -128,7 +128,7 @@ var pluginCatalog = buildCatalog([]pd{
 	plugin("admin-bypass", catAuth, func() models.ScannerPlugin { return &plugins.AdminBypassPlugin{} }),
 	plugin("crlf", catInjection, func() models.ScannerPlugin { return &plugins.CRLFPlugin{} }),
 	plugin("dangerous-methods", catLogic, func() models.ScannerPlugin { return &plugins.DangerousMethodsPlugin{} }),
-	plugin("java-deserialization", catInjection, func() models.ScannerPlugin { return &plugins.JavaDeserializationPlugin{} }),
+	plugin("java-deserialization", catInjection, func() models.ScannerPlugin { return &plugins.DeserializationPlugin{} }),
 	plugin("prototype-pollution", catInjection, func() models.ScannerPlugin { return &plugins.PrototypePollutionPlugin{} }),
 	plugin("traversal", catInjection, func() models.ScannerPlugin { return &plugins.TraversalPlugin{} }),
 	plugin("config-json", catMisconfig, func() models.ScannerPlugin { return &plugins.ConfigJsonPlugin{} }),
