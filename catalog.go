@@ -56,6 +56,8 @@ var pluginCatalog = buildCatalog([]pd{
 	plugin("waf", catRecon, func() models.ScannerPlugin { return &wafengine.WAFDetectorPlugin{} }),
 	{ID: "xss", Category: catInjection,
 		New: func() models.ScannerPlugin { return &xssengine.XSSPlugin{} }},
+	{ID: "stored-xss", Category: catInjection, Writes: true,
+		New: func() models.ScannerPlugin { return &xssengine.StoredXSSPlugin{} }},
 	{ID: "sqli", Category: catInjection,
 		New: func() models.ScannerPlugin { return &sqliengine.SQLInjectionPlugin{} }},
 	plugin("nosqli", catInjection, func() models.ScannerPlugin { return &nosqliengine.NoSQLPlugin{} }),
@@ -184,7 +186,7 @@ var pluginCatalog = buildCatalog([]pd{
 // heavyPlugins send thousands of requests per target (payload grids,
 // wordlists): they get the Settings page's heavy engine time limit.
 var heavyPlugins = map[string]bool{
-	"sqli": true, "xss": true, "nosqli": true, "lfi": true, "traversal": true, "ssti": true,
+	"sqli": true, "xss": true, "stored-xss": true, "nosqli": true, "lfi": true, "traversal": true, "ssti": true,
 	"blind-rce": true, "ssrf": true, "dirbuster": true, "bruteforce": true, "idor": true, "bfla-bola": true,
 }
 
