@@ -104,6 +104,7 @@ var pluginCatalog = buildCatalog([]pd{
 	plugin("webdav", catMisconfig, func() models.ScannerPlugin { return &plugins.WebDAVPlugin{} }),
 	plugin("email-disclosure", catRecon, func() models.ScannerPlugin { return &plugins.EmailExtractPlugin{} }),
 	plugin("s3-bucket", catCloud, func() models.ScannerPlugin { return &plugins.S3BucketPlugin{} }),
+	plugin("baas", catCloud, func() models.ScannerPlugin { return &plugins.BaaSPlugin{} }),
 	plugin("cloud-storage", catCloud, func() models.ScannerPlugin { return &plugins.CloudStoragePlugin{} }),
 	plugin("ai-vectordb", catAI, func() models.ScannerPlugin { return &plugins.AIVectorDBPlugin{} }),
 	plugin("slopsquatting", catAI, func() models.ScannerPlugin { return &plugins.SlopsquattingPlugin{} }),
